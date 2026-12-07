@@ -1,0 +1,100 @@
+// Browser smoke test: two players play through the UI until the game ends.
+// Usage (in the Playwright Docker image): BASE=http://host:8080 OUT=/out node tests/ui.mjs
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+
+const BASE = process.env.BASE ?? 'http://localhost:8080';
+const OUT = process.env.OUT ?? '.';
+const browser = await chromium.launch();
+const mk = async (w, h) => {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+  page.on('dialog', (d) => d.accept());
+  return page;
+};
+const alice = await mk(1000, 1300);
+const bob = await mk(390, 844); // phone-sized
+
+await alice.goto(BASE);
+await alice.getByRole('button', { name: 'Create game' }).click();
+await alice.waitForURL(/\/g\/[A-Z0-9]{6}$/);
+const url = alice.url();
+const code = url.slice(-6);
+await alice.getByLabel('Your name').fill('Alice');
+await alice.getByRole('button', { name: 'Join game' }).click();
+
+await bob.goto(BASE);
+await bob.getByPlaceholder('ABC234').fill(code.toLowerCase());
+await bob.getByRole('button', { name: 'Join', exact: true }).click();
+await bob.getByLabel('Your name').fill('Bob');
+await bob.getByRole('button', { name: 'Join game' }).click();
+
+// Alice places ships by hand: drag for the battleship, tap-tap for the rest.
+const cell = (page, c) => page.locator(`[data-cell="${c}"]`);
+async function drag(page, from, to) {
+  const a = await cell(page, from).boundingBox();
+  const b = await cell(page, to).boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.up();
+}
+await drag(alice, 0, 1); // B: A1 → right, 5 cells (A1..E1)
+await cell(alice, 15).click(); // C: B2 then diagonal toward C3
+await cell(alice, 30).click();
+await cell(alice, 33).click(); // D: F3 then down
+await cell(alice, 47).click();
+await alice.screenshot({ path: `${OUT}/1-placing.png`, fullPage: true });
+await cell(alice, 100).click(); // S: C8 then left
+await cell(alice, 99).click();
+const placed = await alice.locator('.board .ship').count();
+assert.equal(placed, 14, `expected 14 ship cells, got ${placed}`);
+await alice.getByRole('button', { name: 'Confirm placement' }).click();
+
+await bob.getByRole('button', { name: 'Random' }).click();
+await bob.getByRole('button', { name: 'Confirm placement' }).click();
+await bob.screenshot({ path: `${OUT}/2-bob-lobby.png`, fullPage: true });
+
+await alice.getByRole('button', { name: 'Start game' }).click();
+await alice.waitForSelector('text=/Turn 1/');
+
+// Each turn the shooter taps the next unshot cells and fires.
+let nextCell = 0;
+for (let turn = 0; turn < 120; turn++) {
+  const status = await alice.locator('.statusbar .status').innerText();
+  if (status.startsWith('Game over')) break;
+  let shooter = null;
+  for (const p of [alice, bob]) {
+    if ((await p.locator('.statusbar .status').innerText()).includes('your turn')) shooter = p;
+  }
+  if (!shooter) {
+    await alice.waitForTimeout(100);
+    continue;
+  }
+  const btn = shooter.getByRole('button', { name: /^Fire \d+ shots?$/ });
+  const n = Number((await btn.innerText()).match(/\d+/)[0]);
+  for (let i = 0; i < n; i++) {
+    while ((await cell(shooter, nextCell).locator('.shot').count()) > 0) nextCell++;
+    await cell(shooter, nextCell).click();
+    nextCell++;
+  }
+  if (turn === 2) await shooter.screenshot({ path: `${OUT}/3-aiming.png`, fullPage: true });
+  await btn.click();
+  await shooter.waitForFunction(() => !document.querySelector('.statusbar')?.textContent?.includes('your turn'));
+  if (turn === 5) {
+    await alice.locator('.board .shot').first().click(); // highlight turn 1
+    await alice.screenshot({ path: `${OUT}/4-midgame.png`, fullPage: true });
+    await bob.screenshot({ path: `${OUT}/5-midgame-phone.png`, fullPage: true });
+    await alice.locator('.board .shot').first().click();
+  }
+}
+await alice.waitForSelector('text=/Game over/');
+await alice.waitForSelector('text=/verified/', { timeout: 5000 });
+const verified = await alice.locator('.verify.ok').count();
+assert.equal(verified, 2, 'both boards should verify');
+await alice.locator('button:has-text("show board")').first().click();
+await alice.screenshot({ path: `${OUT}/6-finished.png`, fullPage: true });
+console.log('status:', await alice.locator('.statusbar .status').innerText());
+console.log('UI_OK');
+await browser.close();

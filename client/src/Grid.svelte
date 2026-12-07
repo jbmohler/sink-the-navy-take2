@@ -1,0 +1,237 @@
+<script lang="ts" module>
+  import type { ShipType } from './lib/game.ts';
+
+  export interface CellView {
+    /** My own ship in this cell. */
+    ship?: ShipType | null;
+    /** Turn number of the shot in this cell. */
+    shot?: number;
+    /** A shot on one of my ships (I know my own hits). */
+    hitMine?: boolean;
+    /** My pending (not yet fired) shot, labelled with the upcoming turn. */
+    pending?: number;
+    /** Highlighted turn (click on a shot / card number). */
+    highlight?: boolean;
+    /** Shot in the most recent completed turn. */
+    recent?: boolean;
+    /** Placement preview. */
+    preview?: 'ok' | 'bad';
+    anchor?: boolean;
+    /** Another player's revealed ship (after the game). */
+    overlay?: ShipType | null;
+  }
+</script>
+
+<script lang="ts">
+  import { COLS, SIZE, label } from './lib/game.ts';
+
+  let {
+    cells,
+    placing = false,
+    clickable = false,
+    ondown,
+    onup,
+    onhover,
+  }: {
+    cells: CellView[];
+    placing?: boolean;
+    clickable?: boolean;
+    ondown?: (c: number) => void;
+    onup?: (c: number) => void;
+    onhover?: (c: number | null) => void;
+  } = $props();
+
+  const idx = [...Array(SIZE).keys()];
+
+  function cellFrom(e: PointerEvent): number | null {
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-cell]') as HTMLElement | null;
+    return el ? Number(el.dataset.cell) : null;
+  }
+
+  function down(e: PointerEvent) {
+    if (e.button !== 0) return;
+    // Let pointermove/up reach the cell under the finger rather than the first one.
+    (e.target as Element).releasePointerCapture?.(e.pointerId);
+    const c = cellFrom(e);
+    if (c !== null) ondown?.(c);
+  }
+  function up(e: PointerEvent) {
+    const c = cellFrom(e);
+    if (c !== null) onup?.(c);
+  }
+  function move(e: PointerEvent) {
+    onhover?.(cellFrom(e));
+  }
+</script>
+
+<div class="grid-wrap">
+  <div class="labels cols top">{#each idx as c}<span>{COLS[c]}</span>{/each}</div>
+  <div class="labels rows left">{#each idx as r}<span>{r + 1}</span>{/each}</div>
+  <div
+    class="board"
+    class:placing
+    class:clickable
+    role="grid"
+    tabindex="-1"
+    onpointerdown={down}
+    onpointerup={up}
+    onpointermove={move}
+    onpointerleave={() => onhover?.(null)}
+  >
+    {#each cells as v, c}
+      <div
+        class="cell"
+        data-cell={c}
+        title={label(c)}
+        class:hl={v.highlight}
+        class:recent={v.recent && !v.highlight}
+        class:hit-mine={v.hitMine}
+        class:pending={v.pending !== undefined}
+        class:prev-ok={v.preview === 'ok'}
+        class:prev-bad={v.preview === 'bad'}
+        class:anchor={v.anchor}
+        class:overlay={!!v.overlay}
+      >
+        {#if v.ship}<span class="ship">{v.ship}</span>{/if}
+        {#if v.overlay}<span class="ship ov">{v.overlay}</span>{/if}
+        {#if v.shot !== undefined}
+          <span class="shot">{v.shot}</span>
+        {:else if v.pending !== undefined}
+          <span class="shot">{v.pending}</span>
+        {/if}
+      </div>
+    {/each}
+    <svg class="zones" viewBox="0 0 14 14" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M4 0V14M10 0V14M0 4H14M0 10H14" />
+    </svg>
+  </div>
+  <div class="labels rows right">{#each idx as r}<span>{r + 1}</span>{/each}</div>
+  <div class="labels cols bottom">{#each idx as c}<span>{COLS[c]}</span>{/each}</div>
+</div>
+
+<style>
+  .grid-wrap {
+    --cell: min(2.4rem, calc((100vw - 2.5rem) / 16));
+    display: grid;
+    grid-template-columns: var(--cell) calc(var(--cell) * 14) var(--cell);
+    grid-template-rows: var(--cell) calc(var(--cell) * 14) var(--cell);
+    width: max-content;
+    margin: 0 auto;
+    font-family: 'Liberation Serif', 'Times New Roman', Times, serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .labels {
+    display: grid;
+    font-size: calc(var(--cell) * 0.5);
+  }
+  .labels span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cols {
+    grid-template-columns: repeat(14, var(--cell));
+    grid-column: 2;
+  }
+  .rows {
+    grid-template-rows: repeat(14, var(--cell));
+    grid-row: 2;
+  }
+  .top { grid-row: 1; }
+  .bottom { grid-row: 3; }
+  .left { grid-column: 1; }
+  .right { grid-column: 3; }
+
+  .board {
+    grid-column: 2;
+    grid-row: 2;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(14, var(--cell));
+    grid-template-rows: repeat(14, var(--cell));
+    border-top: 1px solid #000;
+    border-left: 1px solid #000;
+    background: #fff;
+    outline: none;
+  }
+  .board.placing {
+    touch-action: none;
+  }
+  .board.placing .cell,
+  .board.clickable .cell {
+    cursor: pointer;
+  }
+  .cell {
+    position: relative;
+    border-right: 1px solid #000;
+    border-bottom: 1px solid #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+  }
+  .ship {
+    position: absolute;
+    top: 1px;
+    left: 2px;
+    font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+    font-size: calc(var(--cell) * 0.3);
+    color: #667;
+    line-height: 1;
+  }
+  .ship.ov {
+    left: auto;
+    right: 2px;
+    color: #b0006a;
+    font-weight: bold;
+  }
+  .cell.overlay {
+    background: #fbe3f1;
+  }
+  .shot {
+    font-family: 'Liberation Sans', Arial, sans-serif;
+    font-weight: bold;
+    font-size: calc(var(--cell) * 0.42);
+  }
+  .cell.hit-mine {
+    background: #ffd6d0;
+  }
+  .cell.recent {
+    background: #eef3ff;
+  }
+  .cell.hit-mine.recent {
+    background: #ffb8ad;
+  }
+  .cell.hl {
+    background: #ffe94d;
+  }
+  .cell.pending {
+    background: #ffefe0;
+    color: #c23b00;
+    box-shadow: inset 0 0 0 2px #e05a00;
+  }
+  .cell.prev-ok {
+    background: #cfe8cf;
+  }
+  .cell.prev-bad {
+    background: #f4c7c7;
+  }
+  .cell.anchor {
+    box-shadow: inset 0 0 0 2px #1a7f1a;
+  }
+  .zones {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .zones path {
+    stroke: #1a2fd6;
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
+    fill: none;
+  }
+</style>

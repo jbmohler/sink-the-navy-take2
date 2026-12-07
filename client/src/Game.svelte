@@ -1,0 +1,571 @@
+<script lang="ts">
+  import Grid, { type CellView } from './Grid.svelte';
+  import NavyCard from './NavyCard.svelte';
+  import { api, subscribe, ApiError, type GameState, type PlayerState } from './lib/api.ts';
+  import {
+    SHIP_LEN,
+    SHIP_NAME,
+    SHIP_TYPES,
+    SIZE,
+    commitmentOf,
+    computeHits,
+    label,
+    randomFleet,
+    randomSalt,
+    shipAt,
+    shipFrom,
+    validateFleet,
+    verifyReveal,
+    type ShipType,
+    type Ships,
+  } from './lib/game.ts';
+  import { clearLocal, exportLocal, importLocal, loadLocal, saveLocal, type LocalGame } from './lib/local.ts';
+
+  let { code }: { code: string } = $props();
+
+  let gs = $state<GameState | null>(null);
+  let receivedAt = $state(Date.now());
+  let now = $state(Date.now());
+  let notFound = $state(false);
+  let connected = $state(false);
+  // App remounts this component (via {#key}) when the code changes.
+  // svelte-ignore state_referenced_locally
+  let local = $state<LocalGame | null>(loadLocal(code));
+  let error = $state('');
+  let busy = $state(false);
+  let joinName = $state(localStorage.getItem('stn:name') ?? '');
+
+  // Placement
+  let selected = $state<ShipType>('B');
+  let anchor = $state<number | null>(null);
+  let dragStart = $state<number | null>(null);
+  let hover = $state<number | null>(null);
+
+  // Play
+  let downCell: number | null = null;
+  let pending = $state<number[]>([]);
+  let highlightTurn = $state<number | null>(null);
+  let boardOf = $state<number | null>(null);
+  let showMine = $state(true);
+  let reportedTurn = $state(0);
+  let revealState = $state<'idle' | 'sent' | 'failed'>('idle');
+
+  const token = $derived(local?.token);
+  const myShips = $derived<Ships>(local?.ships ?? {});
+
+  // ------------------------------------------------------------ connection
+
+  $effect(() => {
+    let cancelled = false;
+    api.state(code).then(
+      (s) => { if (!cancelled) { gs = s; receivedAt = Date.now(); } },
+      (e) => { if (e instanceof ApiError && e.status === 404) notFound = true; },
+    );
+    return () => { cancelled = true; };
+  });
+
+  $effect(() => {
+    if (notFound) return;
+    return subscribe(
+      code,
+      token,
+      (s) => { gs = s; receivedAt = Date.now(); },
+      (c) => (connected = c),
+    );
+  });
+
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 5000);
+    return () => clearInterval(t);
+  });
+
+  // ------------------------------------------------------------ derived
+
+  const me = $derived<PlayerState | null>(
+    gs && local ? (gs.players.find((p) => p.id === local!.playerId) ?? null) : null,
+  );
+  const byId = $derived(new Map((gs?.players ?? []).map((p) => [p.id, p])));
+  const nameOf = (id: number | null) => (id === null ? '?' : (byId.get(id)?.name ?? '?'));
+  const isHost = $derived(!!me && gs?.hostId === me.id);
+  const placing = $derived(gs?.phase === 'lobby' && !!me && !me.ready);
+  const myTurn = $derived(
+    gs?.phase === 'playing' && gs.turnPhase === 'shooting' && !!me && gs.currentPlayerId === me.id,
+  );
+
+  /** My committed board no longer matches what's stored here (lost or replaced). */
+  const boardMismatch = $derived(
+    !!me?.commitment && (!local?.salt || commitmentOf(local.ships, local.salt) !== me.commitment),
+  );
+
+  const shotTurn = $derived.by(() => {
+    const m = new Map<number, number>();
+    for (const t of gs?.turns ?? []) for (const c of t.cells) m.set(c, t.n);
+    return m;
+  });
+  const lastDone = $derived([...(gs?.turns ?? [])].reverse().find((t) => t.done) ?? null);
+  const recentTurn = $derived(lastDone?.n ?? 0);
+
+  const cardOrder = $derived.by(() => {
+    if (!gs) return [];
+    if (gs.order.length) return gs.order.map((id) => byId.get(id)!).filter(Boolean);
+    return gs.players;
+  });
+
+  const verifications = $derived.by(() => {
+    const m = new Map<number, ReturnType<typeof verifyReveal>>();
+    if (gs?.phase !== 'finished') return m;
+    for (const p of gs.players) m.set(p.id, verifyReveal(p.id, p.commitment, p.reveal, gs.turns));
+    return m;
+  });
+
+  const preview = $derived.by(() => {
+    if (!placing) return null;
+    const from = dragStart ?? anchor;
+    if (from === null || hover === null || hover === from) return null;
+    const cells = shipFrom(from, hover, SHIP_LEN[selected]);
+    if (!cells) return null;
+    const others = SHIP_TYPES.filter((t) => t !== selected).flatMap((t) => myShips[t] ?? []);
+    return { cells, ok: !cells.some((c) => others.includes(c)) };
+  });
+
+  const overlayShips = $derived(boardOf !== null ? (byId.get(boardOf)?.reveal?.ships ?? null) : null);
+
+  const cells = $derived.by<CellView[]>(() => {
+    const out: CellView[] = [];
+    for (let c = 0; c < SIZE * SIZE; c++) {
+      const ship = showMine || placing ? shipAt(myShips, c) : null;
+      const shot = shotTurn.get(c);
+      out.push({
+        ship,
+        shot,
+        hitMine: !!ship && shot !== undefined,
+        pending: pending.includes(c) ? gs?.turn : undefined,
+        highlight: highlightTurn !== null && shot === highlightTurn,
+        recent: shot !== undefined && shot === recentTurn,
+        preview: preview?.cells.includes(c) ? (preview.ok ? 'ok' : 'bad') : undefined,
+        anchor: placing && anchor === c,
+        overlay: overlayShips ? shipAt(overlayShips, c) : null,
+      });
+    }
+    return out;
+  });
+
+  const status = $derived.by(() => {
+    if (!gs) return '';
+    if (gs.phase === 'lobby') {
+      const waiting = gs.players.filter((p) => !p.ready).map((p) => p.name);
+      if (gs.players.length < 2) return 'Placing ships — waiting for more players to join';
+      if (waiting.length) return `Placing ships — waiting for ${waiting.join(', ')}`;
+      return `All ships placed — waiting for ${nameOf(gs.hostId)} to start the game`;
+    }
+    if (gs.phase === 'playing') {
+      if (gs.turnPhase === 'reporting') {
+        return `Turn ${gs.turn} — waiting for hit reports from ${gs.pendingReports.map(nameOf).join(', ')}`;
+      }
+      const n = gs.shotsAllowed;
+      if (myTurn) return `Turn ${gs.turn} — your turn: place ${n} shot${n === 1 ? '' : 's'}`;
+      return `Turn ${gs.turn} — awaiting ${nameOf(gs.currentPlayerId)} (${n} shot${n === 1 ? '' : 's'})`;
+    }
+    const w = gs.winners.map(nameOf);
+    return w.length > 1 ? `Game over — tie between ${w.join(', ')}` : `Game over — ${w[0] ?? 'nobody'} wins!`;
+  });
+
+  const lastSummary = $derived.by(() => {
+    if (!lastDone) return '';
+    const hits = lastDone.reports
+      .filter((r) => SHIP_TYPES.some((t) => r.hits[t] > 0))
+      .map((r) => `${nameOf(r.player)} ${SHIP_TYPES.filter((t) => r.hits[t] > 0).map((t) => `${t}×${r.hits[t]}`).join(' ')}`);
+    const n = lastDone.cells.length;
+    return `Turn ${lastDone.n} · ${nameOf(lastDone.shooter)} fired ${n} shot${n === 1 ? '' : 's'}: ${hits.length ? hits.join(' · ') : 'no hits'}`;
+  });
+
+  // ------------------------------------------------------------ side effects
+
+  // Forget an identity the server no longer knows (removed from the lobby).
+  $effect(() => {
+    if (gs && local && gs.phase === 'lobby' && !gs.players.some((p) => p.id === local!.playerId)) {
+      clearLocal(code);
+      local = null;
+    }
+  });
+
+  // Pending shots only make sense while it's my turn.
+  $effect(() => {
+    if (!myTurn && pending.length) pending = [];
+  });
+
+  // Report my hits automatically: no decision is involved.
+  $effect(() => {
+    if (!gs || !me || !local?.salt || boardMismatch) return;
+    if (gs.phase !== 'playing' || gs.turnPhase !== 'reporting' || !gs.pendingReports.includes(me.id)) return;
+    const t = gs.turns[gs.turns.length - 1];
+    if (reportedTurn === t.n) return;
+    reportedTurn = t.n;
+    const hits = computeHits(local.ships, t.cells);
+    api.report(code, local.token, t.n, hits).catch((e) => {
+      error = `Hit report failed (${e.message}); retrying…`;
+      setTimeout(() => (reportedTurn = 0), 3000);
+    });
+  });
+
+  // Reveal my board once the game is over so everyone can verify it.
+  $effect(() => {
+    if (!gs || gs.phase !== 'finished' || !me || me.reveal || !local?.salt || boardMismatch) return;
+    if (revealState !== 'idle') return;
+    revealState = 'sent';
+    api.reveal(code, local.token, local.salt, local.ships).catch((e) => {
+      error = `Reveal failed: ${e.message}`;
+      revealState = 'failed';
+    });
+  });
+
+  // ------------------------------------------------------------ actions
+
+  async function run(fn: () => Promise<unknown>) {
+    busy = true;
+    error = '';
+    try {
+      await fn();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function persist() {
+    if (local) saveLocal($state.snapshot(local) as LocalGame);
+  }
+
+  function join(ev: SubmitEvent) {
+    ev.preventDefault();
+    run(async () => {
+      const name = joinName.trim();
+      const r = await api.join(code, name);
+      localStorage.setItem('stn:name', name);
+      local = { code, playerId: r.playerId, token: r.token, ships: {}, salt: null };
+      persist();
+    });
+  }
+
+  function setShips(ships: Ships) {
+    if (!local) return;
+    local.ships = ships;
+    persist();
+    const next = SHIP_TYPES.find((t) => !ships[t]?.length);
+    if (next) selected = next;
+  }
+
+  function placeShip(from: number, toward: number) {
+    const cells = shipFrom(from, toward, SHIP_LEN[selected]);
+    if (!cells) {
+      error = `The ${SHIP_NAME[selected].toLowerCase()} must run along a row, column or diagonal and stay on the grid`;
+      return;
+    }
+    const others = SHIP_TYPES.filter((t) => t !== selected).flatMap((t) => myShips[t] ?? []);
+    if (cells.some((c) => others.includes(c))) {
+      error = 'Your ships cannot share a cell';
+      return;
+    }
+    error = '';
+    setShips({ ...myShips, [selected]: cells });
+  }
+
+  function onDown(c: number) {
+    downCell = c;
+    if (!placing) return;
+    const t = shipAt(myShips, c);
+    if (anchor === null && t) {
+      // Tap a placed ship to pick it up again.
+      const { [t]: _, ...rest } = myShips;
+      setShips(rest);
+      selected = t;
+      dragStart = null;
+      return;
+    }
+    dragStart = c;
+  }
+
+  function onUp(c: number) {
+    if (placing) {
+      if (dragStart === null) return;
+      if (c !== dragStart) {
+        placeShip(dragStart, c);
+        anchor = null;
+      } else if (anchor === null) {
+        anchor = c;
+      } else if (anchor === c) {
+        anchor = null;
+      } else {
+        placeShip(anchor, c);
+        anchor = null;
+      }
+      dragStart = null;
+      return;
+    }
+    if (downCell !== c) return;
+    downCell = null;
+    if (myTurn && !shotTurn.has(c)) {
+      if (pending.includes(c)) pending = pending.filter((x) => x !== c);
+      else if (pending.length < gs!.shotsAllowed) pending = [...pending, c];
+      else error = `You only have ${gs!.shotsAllowed} shot${gs!.shotsAllowed === 1 ? '' : 's'} this turn`;
+      return;
+    }
+    const n = shotTurn.get(c);
+    if (n !== undefined) toggleHighlight(n);
+  }
+
+  function toggleHighlight(n: number) {
+    highlightTurn = highlightTurn === n ? null : n;
+  }
+
+  function confirmPlacement() {
+    const err = validateFleet(myShips);
+    if (err) {
+      error = err;
+      return;
+    }
+    run(async () => {
+      const salt = randomSalt();
+      local!.salt = salt;
+      persist(); // save the secret before telling the server about it
+      await api.ready(code, local!.token, commitmentOf(myShips, salt));
+    });
+  }
+
+  function editPlacement() {
+    run(async () => {
+      await api.ready(code, local!.token, null);
+      local!.salt = null;
+      persist();
+    });
+  }
+
+  function fire() {
+    run(async () => {
+      await api.shots(code, local!.token, pending);
+      pending = [];
+    });
+  }
+
+  function effectiveOffline(p: PlayerState) {
+    return p.online ? 0 : p.offlineSecs + Math.floor((now - receivedAt) / 1000);
+  }
+
+  function canKick(p: PlayerState): boolean {
+    if (!gs || !me || p.id === me.id) return false;
+    if (gs.phase === 'lobby') return isHost;
+    if (gs.phase !== 'playing' || p.eliminated || p.kicked) return false;
+    if (isHost) return true;
+    return !me.eliminated && !me.kicked && effectiveOffline(p) >= 60;
+  }
+
+  function kick(p: PlayerState) {
+    const what = gs?.phase === 'lobby' ? 'Remove' : 'Eliminate';
+    if (!confirm(`${what} ${p.name}?`)) return;
+    run(() => api.kick(code, local!.token, p.id));
+  }
+
+  function leave() {
+    if (!confirm('Leave this game?')) return;
+    run(async () => {
+      await api.kick(code, local!.token, local!.playerId);
+      clearLocal(code);
+      local = null;
+    });
+  }
+
+  async function onImport(ev: Event) {
+    const input = ev.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      local = await importLocal(file, code);
+      reportedTurn = 0;
+      revealState = 'idle';
+      error = '';
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  function copyLink() {
+    navigator.clipboard?.writeText(location.href);
+  }
+
+  const shareUrl = $derived(`${location.origin}/g/${code}`);
+</script>
+
+{#if notFound}
+  <p class="error">No game with code <b>{code}</b>. It may have expired.</p>
+  <p><a href="/">Back to the lobby</a></p>
+{:else if !gs}
+  <p>Loading game {code}…</p>
+{:else}
+  <div class="statusbar" class:mine={myTurn} class:over={gs.phase === 'finished'}>
+    <span class="code">Game {gs.code}</span>
+    <span class="status">{status}</span>
+    {#if !connected}<span class="conn">reconnecting…</span>{/if}
+  </div>
+
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  {#if boardMismatch}
+    <div class="warn">
+      This browser doesn't have the ship placement you committed to, so it can't report your hits. Restore
+      it from your backup file:
+      <label class="filebtn">Restore backup<input type="file" accept=".json" onchange={onImport} /></label>
+    </div>
+  {/if}
+
+  {#if gs.phase === 'lobby' && !local}
+    <form class="panel join" onsubmit={join}>
+      <label>Your name <input bind:value={joinName} maxlength="20" required autocomplete="nickname" /></label>
+      <button class="primary" type="submit" disabled={busy || !joinName.trim()}>Join game</button>
+    </form>
+  {:else if !local}
+    <p class="note">
+      You're watching this game.
+      <label class="filebtn">Restore a backup<input type="file" accept=".json" onchange={onImport} /></label>
+    </p>
+  {/if}
+
+  {#if placing}
+    <div class="panel tools">
+      <div class="palette" role="radiogroup" aria-label="Ship to place">
+        {#each SHIP_TYPES as t}
+          <button
+            role="radio"
+            aria-checked={selected === t}
+            class:sel={selected === t}
+            class:done={!!myShips[t]?.length}
+            onclick={() => { selected = t; anchor = null; }}
+          >
+            {t} · {SHIP_NAME[t]} ({SHIP_LEN[t]}){myShips[t]?.length ? ' ✓' : ''}
+          </button>
+        {/each}
+      </div>
+      <p class="hint">
+        Drag from one end of the {SHIP_NAME[selected].toLowerCase()} in its direction, or tap one end then
+        another cell along the line. Tap a placed ship to pick it up.
+      </p>
+      <div class="buttons">
+        <button onclick={() => setShips(randomFleet())}>Random</button>
+        <button onclick={() => setShips({})}>Clear</button>
+        <button class="primary" onclick={confirmPlacement} disabled={busy || validateFleet(myShips) !== null}>
+          Confirm placement
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if myTurn}
+    <div class="panel tools fire">
+      <span>Shots: {pending.length} / {gs.shotsAllowed} {pending.length ? '— ' + pending.map(label).join(', ') : ''}</span>
+      <button class="primary" disabled={busy || pending.length !== gs.shotsAllowed} onclick={fire}>
+        Fire {gs.shotsAllowed} shot{gs.shotsAllowed === 1 ? '' : 's'}
+      </button>
+    </div>
+  {/if}
+
+  <Grid
+    {cells}
+    {placing}
+    clickable={myTurn || shotTurn.size > 0}
+    ondown={onDown}
+    onup={onUp}
+    onhover={(c) => (hover = c)}
+  />
+
+  <div class="under">
+    {#if lastSummary}
+      <button class="summary" onclick={() => toggleHighlight(recentTurn)}>{lastSummary}</button>
+    {/if}
+    {#if highlightTurn !== null}
+      <span class="hlnote">Highlighting turn {highlightTurn} <button class="link" onclick={() => (highlightTurn = null)}>clear</button></span>
+    {/if}
+    {#if local && gs.phase !== 'lobby'}
+      <label class="check"><input type="checkbox" bind:checked={showMine} /> show my ships</label>
+    {/if}
+  </div>
+
+  <div class="cards">
+    {#each cardOrder as p, i (p.id)}
+      <div class="card-wrap">
+        {#if gs.order.length}<span class="ordinal">{i + 1}</span>{/if}
+        <NavyCard
+          player={p}
+          isMe={p.id === me?.id}
+          isHost={p.id === gs.hostId}
+          isShooter={gs.phase === 'playing' && p.id === gs.currentPlayerId}
+          isWinner={gs.winners.includes(p.id)}
+          recentTurn={recentTurn}
+          {highlightTurn}
+          verification={verifications.get(p.id) ?? null}
+          canKick={canKick(p)}
+          showingBoard={boardOf === p.id}
+          onturn={toggleHighlight}
+          onkick={() => kick(p)}
+          ontoggleboard={() => (boardOf = boardOf === p.id ? null : p.id)}
+        />
+        {#if gs.phase === 'lobby'}
+          <div class="ready" class:yes={p.ready}>{p.ready ? 'ships placed' : 'placing ships…'}</div>
+        {/if}
+      </div>
+    {/each}
+  </div>
+
+  <div class="panel footer">
+    {#if gs.phase === 'lobby'}
+      <div class="share">
+        Invite players with code <b class="bigcode">{gs.code}</b> or link
+        <a href={shareUrl}>{shareUrl}</a>
+        <button class="small" onclick={copyLink}>copy</button>
+      </div>
+      <div class="buttons">
+        {#if me?.ready}
+          <button onclick={editPlacement} disabled={busy}>Change my placement</button>
+        {/if}
+        {#if isHost}
+          <button
+            class="primary"
+            onclick={() => run(() => api.start(code, local!.token))}
+            disabled={busy || gs.players.length < 2 || gs.players.some((p) => !p.ready)}
+          >
+            Start game
+          </button>
+        {/if}
+        {#if me}<button onclick={leave} disabled={busy}>Leave game</button>{/if}
+      </div>
+    {/if}
+    {#if local?.salt}
+      <div class="backup">
+        Your board is stored only in this browser.
+        <button class="small" onclick={() => local && exportLocal($state.snapshot(local) as LocalGame)}>Download backup</button>
+        <label class="filebtn small">Restore backup<input type="file" accept=".json" onchange={onImport} /></label>
+      </div>
+    {/if}
+    {#if gs.turns.length}
+      <details class="history">
+        <summary>Turn history</summary>
+        <ol>
+          {#each [...gs.turns].reverse() as t (t.n)}
+            <li>
+              <button class="link" onclick={() => toggleHighlight(t.n)}>Turn {t.n}</button>
+              {nameOf(t.shooter)}: {t.cells.map(label).join(', ')} —
+              {#if !t.done}
+                <i>reporting…</i>
+              {:else}
+                {@const h = t.reports.filter((r) => SHIP_TYPES.some((k) => r.hits[k] > 0))}
+                {h.length
+                  ? h.map((r) => `${nameOf(r.player)} ${SHIP_TYPES.filter((k) => r.hits[k]).map((k) => `${k}×${r.hits[k]}`).join(' ')}`).join('; ')
+                  : 'no hits'}
+              {/if}
+            </li>
+          {/each}
+        </ol>
+      </details>
+    {/if}
+  </div>
+{/if}

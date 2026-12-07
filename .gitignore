@@ -1,0 +1,22 @@
+# Client (Svelte/Vite)
+node_modules/
+client/dist/
+*.tsbuildinfo
+
+# Server (Zig)
+.zig-cache/
+zig-out/
+
+# Game data, if the server is run outside Docker (DATA_DIR defaults to ./data)
+data/
+
+# Local secrets / env
+.env
+.env.*
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

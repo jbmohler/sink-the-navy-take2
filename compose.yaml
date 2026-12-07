@@ -1,0 +1,10 @@
+services:
+  sink-the-navy:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - stn-data:/data
+    restart: unless-stopped
+volumes:
+  stn-data:

@@ -1,0 +1,220 @@
+<script lang="ts">
+  import { SHIP_LEN, SHIP_NAME, SHIP_TYPES } from './lib/game.ts';
+  import type { Verification } from './lib/game.ts';
+  import type { PlayerState } from './lib/api.ts';
+
+  let {
+    player,
+    isMe = false,
+    isHost = false,
+    isShooter = false,
+    isWinner = false,
+    recentTurn = 0,
+    highlightTurn = null,
+    verification = null,
+    canKick = false,
+    showingBoard = false,
+    onturn,
+    onkick,
+    ontoggleboard,
+  }: {
+    player: PlayerState;
+    isMe?: boolean;
+    isHost?: boolean;
+    isShooter?: boolean;
+    isWinner?: boolean;
+    recentTurn?: number;
+    highlightTurn?: number | null;
+    verification?: Verification | null;
+    canKick?: boolean;
+    showingBoard?: boolean;
+    onturn?: (n: number) => void;
+    onkick?: () => void;
+    ontoggleboard?: () => void;
+  } = $props();
+
+  const out = $derived(player.eliminated || player.kicked);
+</script>
+
+<div class="card" class:me={isMe} class:out class:shooter={isShooter} class:winner={isWinner}>
+  <div class="name" title={player.online ? 'online' : 'offline'}>
+    <span class="dot" class:online={player.online}></span>
+    <span class="nm">{player.name}</span>
+    {#if isMe}<span class="tag">you</span>{/if}
+    {#if isHost}<span class="tag" title="Host">host</span>{/if}
+    {#if isWinner}<span class="tag win">winner</span>{/if}
+  </div>
+  {#each SHIP_TYPES as t}
+    {@const hits = player.hits[t] ?? []}
+    {@const sunk = hits.length >= SHIP_LEN[t]}
+    <div class="row" class:sunk title={SHIP_NAME[t] + (sunk ? ' — sunk' : '')}>
+      {#each Array(SHIP_LEN[t]) as _, i}
+        <span class="slot">
+          <span class="letter">{t}</span><button
+            class="num"
+            class:recent={hits[i] === recentTurn}
+            class:hl={hits[i] !== undefined && hits[i] === highlightTurn}
+            disabled={hits[i] === undefined}
+            onclick={() => hits[i] !== undefined && onturn?.(hits[i])}>{hits[i] ?? ''}</button
+          >
+        </span>
+      {/each}
+    </div>
+  {/each}
+  <div class="foot">
+    {#if player.kicked}
+      <span class="status">removed</span>
+    {:else if player.eliminated}
+      <span class="status">sunk on turn {player.eliminatedTurn}</span>
+    {:else if isShooter}
+      <span class="status firing">firing</span>
+    {/if}
+    {#if verification?.status === 'ok'}
+      <span class="verify ok" title="Board matches commitment and every hit report">✓ verified</span>
+    {:else if verification?.status === 'bad'}
+      <span class="verify bad" title={verification.problems.join('\n')}>⚠ {verification.problems.length} problem(s)</span>
+    {:else if verification?.status === 'pending'}
+      <span class="verify">awaiting reveal</span>
+    {/if}
+    {#if player.reveal && !isMe}
+      <button class="link" onclick={ontoggleboard}>{showingBoard ? 'hide board' : 'show board'}</button>
+    {/if}
+    {#if canKick}
+      <button class="link danger" onclick={onkick}>remove</button>
+    {/if}
+  </div>
+  {#if verification?.status === 'bad'}
+    <ul class="problems">
+      {#each verification.problems as p}<li>{p}</li>{/each}
+    </ul>
+  {/if}
+</div>
+
+<style>
+  .card {
+    font-family: 'DejaVu Sans Mono', 'Liberation Mono', Menlo, monospace;
+    padding: 0.4rem 0.5rem 0.5rem;
+    border-radius: 6px;
+    border: 1px solid transparent;
+  }
+  .card.me {
+    background: #f6f8ff;
+  }
+  .card.shooter {
+    border-color: #e05a00;
+  }
+  .card.winner {
+    border-color: #1a8f2a;
+    background: #f0fbf1;
+  }
+  .card.out {
+    opacity: 0.55;
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    border-bottom: 1.5px solid #000;
+    padding-bottom: 2px;
+    margin-bottom: 0.3rem;
+    min-height: 1.4rem;
+    font-family: 'Liberation Sans', Arial, sans-serif;
+    font-weight: bold;
+  }
+  .nm {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: #bbb;
+    flex: none;
+  }
+  .dot.online {
+    background: #2fae4a;
+  }
+  .tag {
+    font-size: 0.7rem;
+    font-weight: normal;
+    background: #e6e6e6;
+    border-radius: 3px;
+    padding: 0 0.3rem;
+  }
+  .tag.win {
+    background: #1a8f2a;
+    color: #fff;
+  }
+  .row {
+    display: flex;
+    gap: 0.25rem;
+    line-height: 1.6;
+  }
+  .row.sunk .letter {
+    text-decoration: line-through;
+    color: #a00;
+  }
+  .slot {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 2px;
+  }
+  .num {
+    all: unset;
+    display: inline-block;
+    min-width: 1.4em;
+    text-align: center;
+    border-bottom: 1px solid #000;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .num:disabled {
+    cursor: default;
+  }
+  .num.recent {
+    background: #ffb8ad;
+    font-weight: bold;
+  }
+  .num.hl {
+    background: #ffe94d;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+    font-size: 0.75rem;
+    font-family: 'Liberation Sans', Arial, sans-serif;
+    min-height: 1rem;
+  }
+  .status.firing {
+    color: #c23b00;
+    font-weight: bold;
+  }
+  .verify.ok {
+    color: #1a8f2a;
+  }
+  .verify.bad {
+    color: #b00020;
+    font-weight: bold;
+  }
+  .link {
+    all: unset;
+    color: #1a2fd6;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .link.danger {
+    color: #b00020;
+  }
+  .problems {
+    margin: 0.2rem 0 0;
+    padding-left: 1rem;
+    font-size: 0.7rem;
+    color: #b00020;
+    font-family: 'Liberation Sans', Arial, sans-serif;
+  }
+</style>
