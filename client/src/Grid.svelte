@@ -176,8 +176,9 @@
     top: 1px;
     left: 2px;
     font-family: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
-    font-size: calc(var(--cell) * 0.3);
-    color: #667;
+    font-size: calc(var(--cell) * 0.34);
+    font-weight: bold;
+    color: #0b57d0;
     line-height: 1;
   }
   .ship.ov {
@@ -198,10 +199,12 @@
     background: #ffd6d0;
   }
   .cell.recent {
-    background: #eef3ff;
+    background: #9fbaff;
+    box-shadow: inset 0 0 0 2px #2448d8;
   }
   .cell.hit-mine.recent {
-    background: #ffb8ad;
+    background: #ff8a7a;
+    box-shadow: inset 0 0 0 2px #c62828;
   }
   .cell.hl {
     background: #ffe94d;

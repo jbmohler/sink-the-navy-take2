@@ -105,10 +105,16 @@
   const lastDone = $derived([...(gs?.turns ?? [])].reverse().find((t) => t.done) ?? null);
   const recentTurn = $derived(lastDone?.n ?? 0);
 
+  /** Seat number in the fixed turn order (1-based). */
+  const seat = $derived(new Map((gs?.order ?? []).map((id, i) => [id, i + 1])));
+
+  /** Turn order, but with players who are out (sunk or removed) moved to the bottom. */
   const cardOrder = $derived.by(() => {
     if (!gs) return [];
-    if (gs.order.length) return gs.order.map((id) => byId.get(id)!).filter(Boolean);
-    return gs.players;
+    if (!gs.order.length) return gs.players;
+    const all = gs.order.map((id) => byId.get(id)!).filter(Boolean);
+    const out = (p: PlayerState) => (p.eliminated || p.kicked) && !gs!.winners.includes(p.id);
+    return [...all.filter((p) => !out(p)), ...all.filter(out)];
   });
 
   const verifications = $derived.by(() => {
@@ -208,15 +214,27 @@
     });
   });
 
-  // Reveal my board once the game is over so everyone can verify it.
+  // Submit my board for verification as soon as I'm out of the game (the server keeps it
+  // hidden until the game ends), or at the end otherwise. Revealing early means others can
+  // still verify me if I close the tab after being sunk.
   $effect(() => {
-    if (!gs || gs.phase !== 'finished' || !me || me.reveal || !local?.salt || boardMismatch) return;
+    if (!gs || !me || me.revealed || !local?.salt || boardMismatch) return;
+    const out = gs.phase === 'playing' && (me.eliminated || me.kicked);
+    if (gs.phase !== 'finished' && !out) return;
     if (revealState !== 'idle') return;
     revealState = 'sent';
     api.reveal(code, local.token, local.salt, local.ships).catch((e) => {
       error = `Reveal failed: ${e.message}`;
       revealState = 'failed';
     });
+  });
+
+  // Buzz the phone when my turn comes round (where the browser supports it).
+  let wasMyTurn: boolean | null = null;
+  $effect(() => {
+    const t = myTurn;
+    if (t && wasMyTurn === false) navigator.vibrate?.([200, 100, 200]);
+    wasMyTurn = t;
   });
 
   // ------------------------------------------------------------ actions
@@ -491,9 +509,9 @@
   </div>
 
   <div class="cards">
-    {#each cardOrder as p, i (p.id)}
+    {#each cardOrder as p (p.id)}
       <div class="card-wrap">
-        {#if gs.order.length}<span class="ordinal">{i + 1}</span>{/if}
+        {#if seat.has(p.id)}<span class="ordinal">{seat.get(p.id)}</span>{/if}
         <NavyCard
           player={p}
           isMe={p.id === me?.id}

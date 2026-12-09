@@ -30,7 +30,7 @@ Errors return a non-2xx status with `{"error": "<message>"}`.
 | `POST /api/games/{code}/shots` | `{"token","cells":[…]}` | `{}` | Current shooter only, during `shooting`. Exactly `shotsAllowed` distinct cells that were never shot before. |
 | `POST /api/games/{code}/report` | `{"token","turn","hits"}` | `{}` | During `reporting`, by each player in `pendingReports`. Reports how many of *this turn's* shots hit the reporter's own ships, per type. |
 | `POST /api/games/{code}/kick` | `{"token","playerId"}` | `{}` | Lobby: host removes a player. Playing: host can always eliminate a player; anyone still in the game can eliminate a player who has been offline ≥ 60 s. |
-| `POST /api/games/{code}/reveal` | `{"token","salt","ships"}` | `{}` | Finished games only. `ships` = `{"B":[cells…],"C":[…],"D":[…],"S":[…]}`; each list goes end to end along the ship. |
+| `POST /api/games/{code}/reveal` | `{"token","salt","ships"}` | `{}` | Once per player: when the game is finished, or earlier once the player is out (all ships sunk, or removed). An early reveal is held back from `GameState` until the game finishes. `ships` = `{"B":[cells…],"C":[…],"D":[…],"S":[…]}`; each list goes end to end along the ship. |
 
 The server checks reports for plausibility: hits per type can't exceed that ship's unhit cells, and total hits can't exceed the turn's shot count. Only the clients can tell whether a report is *true*, and they check after the reveal.
 
@@ -52,6 +52,7 @@ The server checks reports for plausibility: hits per type can't exceed that ship
       "eliminatedTurn": 0,           // turn in which the last ship sank (0 = not)
       "kicked": false,
       "hits": {"B":[3,7],"C":[],"D":[],"S":[5,5]},  // turn number of each hit, in order
+      "revealed": false,             // has submitted a reveal (possibly still hidden)
       "reveal": null | {"salt":"…","ships":{"B":[…],"C":[…],"D":[…],"S":[…]}}
     }
   ],

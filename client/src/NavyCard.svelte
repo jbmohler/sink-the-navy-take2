@@ -148,34 +148,61 @@
     color: #fff;
   }
   .row {
+    position: relative;
     display: flex;
+    width: max-content;
     gap: 0.25rem;
     line-height: 1.6;
   }
+  /* Sunk ship: a line sweeps across the row and the letters fade (à la a completed task). */
+  .row .letter {
+    transition: color 0.4s ease 0.2s;
+  }
   .row.sunk .letter {
-    text-decoration: line-through;
-    color: #a00;
+    color: #9a9a9a;
+  }
+  .row.sunk::after {
+    content: '';
+    position: absolute;
+    left: -0.15rem;
+    right: -0.15rem;
+    top: 50%;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 1px;
+    background: #c62828;
+    transform-origin: left center;
+    animation: strike 0.45s cubic-bezier(0.4, 0, 0.2, 1) both;
+    pointer-events: none;
+  }
+  @keyframes strike {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
   }
   .slot {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: 2px;
   }
+  /* Fixed-height box so empty and filled underscores line up. */
   .num {
     all: unset;
-    display: inline-block;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-width: 1.4em;
-    text-align: center;
+    height: 1.3em;
     border-bottom: 1px solid #000;
     font-size: 0.8rem;
-    line-height: 1.2;
+    line-height: 1;
     cursor: pointer;
   }
   .num:disabled {
     cursor: default;
   }
   .num.recent {
-    background: #ffb8ad;
+    background: #ff8a7a;
     font-weight: bold;
   }
   .num.hl {

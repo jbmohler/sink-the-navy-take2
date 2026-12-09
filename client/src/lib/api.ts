@@ -14,6 +14,8 @@ export interface PlayerState {
   eliminatedTurn: number;
   kicked: boolean;
   hits: Record<ShipType, number[]>;
+  /** Board submitted (the board itself is only published once the game is over). */
+  revealed: boolean;
   reveal: { salt: string; ships: Ships } | null;
 }
 

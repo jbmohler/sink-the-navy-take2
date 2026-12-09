@@ -405,8 +405,12 @@ pub const Game = struct {
         }
     }
 
+    /// Accepted once the game is over, or earlier from a player who is out (all ships
+    /// sunk, or removed). An early reveal is stored but kept out of snapshots until the
+    /// game finishes, so it can't leak which shots hit whom while play continues.
     pub fn reveal(g: *Game, p: *Player, r: Reveal) Error!void {
-        if (g.d.phase != .finished) return error.NotFinished;
+        const out = p.eliminated or p.kicked;
+        if (g.d.phase != .finished and !(g.d.phase == .playing and out)) return error.NotFinished;
         if (p.reveal != null) return error.AlreadyRevealed;
         if (r.salt.len != 64) return error.BadReveal;
         for (r.salt) |ch| if (!std.ascii.isHex(ch)) return error.BadReveal;
@@ -438,6 +442,7 @@ pub const Game = struct {
         eliminatedTurn: u32,
         kicked: bool,
         hits: PublicHits,
+        revealed: bool,
         reveal: ?Reveal,
     };
 
@@ -475,7 +480,8 @@ pub const Game = struct {
                 .eliminatedTurn = p.eliminatedTurn,
                 .kicked = p.kicked,
                 .hits = .{ .B = lists[0].items, .C = lists[1].items, .D = lists[2].items, .S = lists[3].items },
-                .reveal = p.reveal,
+                .revealed = p.reveal != null,
+                .reveal = if (g.d.phase == .finished) p.reveal else null,
             };
         }
         const shooter = g.currentShooter();
@@ -577,6 +583,29 @@ test "turns, sinking, elimination and win" {
     try testing.expectEqual(Phase.finished, g.d.phase);
     try testing.expectEqualSlices(u32, &.{1}, g.d.winners);
     try testing.expect(g.player(2).?.eliminated);
+}
+
+test "eliminated player may reveal early; hidden until the game ends" {
+    var g = testGame();
+    defer g.arena.deinit();
+    _ = try g.join("A", tok('a'));
+    _ = try g.join("B", tok('b'));
+    _ = try g.join("C", tok('c'));
+    for (1..4) |i| try g.setReady(g.player(@intCast(i)).?, "a" ** 64);
+    try g.start(g.player(1).?, std.crypto.random);
+    var cells = [_]u16{ 1, 2 };
+    const r: Reveal = .{ .salt = "0" ** 64, .ships = .{ .B = &.{}, .C = &.{}, .D = &.{}, .S = cells[0..] } };
+    try testing.expectError(error.NotFinished, g.reveal(g.player(3).?, r));
+    try g.kick(g.player(1).?, 3, 0);
+    try testing.expectEqual(Phase.playing, g.d.phase);
+    try g.reveal(g.player(3).?, r);
+    try testing.expectError(error.AlreadyRevealed, g.reveal(g.player(3).?, r));
+
+    var aw: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    try g.writeSnapshot(testing.allocator, &aw.writer, 0);
+    try testing.expect(std.mem.indexOf(u8, aw.written(), "\"revealed\":true,\"reveal\":null") != null);
+    try testing.expect(std.mem.indexOf(u8, aw.written(), "0000000000") == null);
 }
 
 test "already shot cell and impossible hits rejected" {
