@@ -25,6 +25,39 @@ export function saveLocal(g: LocalGame): void {
   localStorage.setItem(key(g.code), JSON.stringify(g));
 }
 
+/**
+ * A join that was sent but whose reply may not have arrived. The token is
+ * saved before the request goes out, so a retry gets the same seat back.
+ */
+export interface PendingJoin {
+  name: string;
+  token: string;
+}
+
+const pendingKey = (code: string) => `stn:pending:${code.toUpperCase()}`;
+
+export function newToken(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+export function loadPending(code: string): PendingJoin | null {
+  try {
+    const raw = localStorage.getItem(pendingKey(code));
+    return raw ? (JSON.parse(raw) as PendingJoin) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePending(code: string, p: PendingJoin): void {
+  localStorage.setItem(pendingKey(code), JSON.stringify(p));
+}
+
+export function clearPending(code: string): void {
+  localStorage.removeItem(pendingKey(code));
+}
+
 export function clearLocal(code: string): void {
   localStorage.removeItem(key(code));
 }

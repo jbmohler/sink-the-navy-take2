@@ -70,7 +70,9 @@ const g = (code: string, action = '') => `/api/games/${encodeURIComponent(code)}
 export const api = {
   create: () => call<{ code: string }>('POST', '/api/games', {}),
   state: (code: string) => call<GameState>('GET', g(code)),
-  join: (code: string, name: string) => call<{ playerId: number; token: string }>('POST', g(code, 'join'), { name }),
+  /** `token` is chosen by the client so that a retried join returns the same seat. */
+  join: (code: string, name: string, token: string) =>
+    call<{ playerId: number; token: string }>('POST', g(code, 'join'), { name, token }),
   ready: (code: string, token: string, commitment: string | null) =>
     call<{}>('POST', g(code, 'ready'), { token, commitment }),
   start: (code: string, token: string) => call<{}>('POST', g(code, 'start'), { token }),

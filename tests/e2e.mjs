@@ -80,6 +80,22 @@ for (const name of ['Alice', 'Bob', 'Carol']) {
 assert.equal((await call('POST', `/api/games/${code}/join`, { name: 'alice' })).status, 409);
 assert.equal((await call('POST', `/api/games/${code.toLowerCase()}/join`, { name: 'X'.repeat(21) })).status, 400);
 
+// --- client-chosen token: a retried join gets the same seat back
+{
+  const { code: c2 } = await ok('POST', '/api/games', {});
+  const token = '0123456789abcdef'.repeat(2);
+  const first = await ok('POST', `/api/games/${c2}/join`, { name: 'Dave', token });
+  assert.equal(first.token, token);
+  const again = await ok('POST', `/api/games/${c2}/join`, { name: 'Dave', token });
+  assert.deepEqual(again, first);
+  const renamed = await ok('POST', `/api/games/${c2}/join`, { name: 'Other', token });
+  assert.deepEqual(renamed, first, 'same token returns the existing seat');
+  assert.equal((await call('POST', `/api/games/${c2}/join`, { name: 'dave', token: 'f'.repeat(32) })).status, 409);
+  assert.equal((await call('POST', `/api/games/${c2}/join`, { name: 'Eve', token: 'XYZ' })).status, 400);
+  assert.equal((await call('POST', `/api/games/${c2}/join`, { name: 'Eve', token: 'A'.repeat(32) })).status, 400);
+  assert.equal((await ok('GET', `/api/games/${c2}`)).players.length, 1);
+}
+
 const stream = await sse(code, players.Alice.token);
 await sleep(200);
 assert.equal(stream.events.at(-1).phase, 'lobby');

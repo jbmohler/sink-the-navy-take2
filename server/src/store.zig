@@ -12,9 +12,11 @@ pub const MAX_GAMES = 5000;
 pub const EXPIRE_MS: i64 = 7 * 24 * 3600 * 1000;
 
 pub const Sub = struct {
-    stream: std.net.Stream,
+    /// eventfd owned by the SSE thread; written to wake it up.
+    wake_fd: std.posix.fd_t,
     player: u32, // 0 = spectator
-    dead: bool = false,
+    /// The client needs a fresh GameState.
+    dirty: bool = false,
 };
 
 pub const Entry = struct {
@@ -118,15 +120,14 @@ pub const Store = struct {
         return aw.toOwnedSlice();
     }
 
-    /// Sends the current GameState to every live subscriber.
+    /// Tells every subscriber's SSE thread to send the current GameState.
+    /// Never blocks on the network: each SSE thread does its own writes.
     pub fn broadcast(s: *Store, e: *Entry) void {
-        const snap = s.snapshotAlloc(e) catch return;
-        defer s.gpa.free(snap);
+        _ = s;
         for (e.subs.items) |sub| {
-            if (sub.dead) continue;
-            sendEvent(sub.stream, snap) catch {
-                sub.dead = true;
-            };
+            sub.dirty = true;
+            const one: u64 = 1;
+            _ = std.posix.write(sub.wake_fd, std.mem.asBytes(&one)) catch {};
         }
     }
 

@@ -13,7 +13,7 @@ Errors return a non-2xx status with `{"error": "<message>"}`.
 | Game code  | 6 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no 0/O/1/I). Case-insensitive on input. |
 | Cell       | Integer `0..195`: `cell = (row - 1) * 14 + col`, where `col` 0 = `A` … 13 = `N`, `row` 1..14. Label = `"A1"` … `"N14"`. |
 | Player id  | Integer 1..255, unique within the game (assigned at join, never reused). |
-| Token      | 32 hex chars, secret, returned only by `join`. Send it in the body (`"token"`) of every action and in the SSE query string. |
+| Token      | 32 hex chars, secret; made by the client (or the server) at `join`. Send it in the body (`"token"`) of every action and in the SSE query string. |
 | Ship types | `B` battleship (5), `C` cruiser (4), `D` destroyer (3), `S` submarine (2). |
 | Hits       | `{"B":n,"C":n,"D":n,"S":n}` — hit counts per ship type. |
 
@@ -24,7 +24,7 @@ Errors return a non-2xx status with `{"error": "<message>"}`.
 | `POST /api/games` | `{}` | `{"code"}` | Create a lobby. |
 | `GET /api/games/{code}` | – | `GameState` | Public snapshot. |
 | `GET /api/games/{code}/events?token=T` | – | `text/event-stream` | SSE: `event: state` with a `GameState` on connect and after every change; `: ping` comment every 15 s. Token optional; with it, the player is shown online. |
-| `POST /api/games/{code}/join` | `{"name"}` | `{"playerId","token"}` | Lobby only, max 8 players, names unique (case-insensitive), 1–20 chars. The first player to join is the host. |
+| `POST /api/games/{code}/join` | `{"name","token"?}` | `{"playerId","token"}` | Lobby only, max 8 players, names unique (case-insensitive), 1–20 chars. The first player to join is the host. `token` (optional, 32 lowercase hex) is chosen by the client so the join can be retried: if a player already has that token, that player is returned (in any phase) and nothing changes. Without it the server makes one. |
 | `POST /api/games/{code}/ready` | `{"token","commitment"}` | `{}` | Lobby only. `commitment` = 64 lowercase hex chars (see Commitment). `null` un-readies (to re-place ships). |
 | `POST /api/games/{code}/start` | `{"token"}` | `{}` | Host only; ≥2 players, all ready. Shuffles the player order. |
 | `POST /api/games/{code}/shots` | `{"token","cells":[…]}` | `{}` | Current shooter only, during `shooting`. Exactly `shotsAllowed` distinct cells that were never shot before. |

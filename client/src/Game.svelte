@@ -19,11 +19,24 @@
     type ShipType,
     type Ships,
   } from './lib/game.ts';
-  import { clearLocal, exportLocal, importLocal, loadLocal, saveLocal, type LocalGame } from './lib/local.ts';
+  import {
+    clearLocal,
+    clearPending,
+    exportLocal,
+    importLocal,
+    loadLocal,
+    loadPending,
+    newToken,
+    saveLocal,
+    savePending,
+    type LocalGame,
+  } from './lib/local.ts';
 
   let { code }: { code: string } = $props();
 
   let gs = $state<GameState | null>(null);
+  /** Token of the SSE stream that delivered `gs` (undefined: spectator stream or plain fetch). */
+  let gsToken = $state<string | undefined>(undefined);
   let receivedAt = $state(Date.now());
   let now = $state(Date.now());
   let notFound = $state(false);
@@ -58,7 +71,7 @@
   $effect(() => {
     let cancelled = false;
     api.state(code).then(
-      (s) => { if (!cancelled) { gs = s; receivedAt = Date.now(); } },
+      (s) => { if (!cancelled && !gs) { gs = s; receivedAt = Date.now(); } },
       (e) => { if (e instanceof ApiError && e.status === 404) notFound = true; },
     );
     return () => { cancelled = true; };
@@ -66,10 +79,11 @@
 
   $effect(() => {
     if (notFound) return;
+    const t = token;
     return subscribe(
       code,
-      token,
-      (s) => { gs = s; receivedAt = Date.now(); },
+      t,
+      (s) => { gs = s; gsToken = t; receivedAt = Date.now(); },
       (c) => (connected = c),
     );
   });
@@ -187,9 +201,14 @@
 
   // ------------------------------------------------------------ side effects
 
-  // Forget an identity the server no longer knows (removed from the lobby).
+  // Forget an identity the server no longer knows (removed from the lobby). Only trust
+  // a state from the stream opened with this token: it was sent after the join, while
+  // a state from the earlier spectator stream may predate it.
   $effect(() => {
-    if (gs && local && gs.phase === 'lobby' && !gs.players.some((p) => p.id === local!.playerId)) {
+    if (
+      gs && local && gsToken === local.token && gs.phase === 'lobby' &&
+      !gs.players.some((p) => p.id === local!.playerId)
+    ) {
       clearLocal(code);
       local = null;
     }
@@ -255,15 +274,38 @@
     if (local) saveLocal($state.snapshot(local) as LocalGame);
   }
 
+  /** Sends a join whose token is already saved, so it can be retried safely. */
+  async function sendJoin(p: { name: string; token: string }) {
+    const r = await api.join(code, p.name, p.token);
+    local = { code, playerId: r.playerId, token: r.token, ships: {}, salt: null };
+    persist();
+    clearPending(code);
+  }
+
   function join(ev: SubmitEvent) {
     ev.preventDefault();
     run(async () => {
       const name = joinName.trim();
-      const r = await api.join(code, name);
       localStorage.setItem('stn:name', name);
-      local = { code, playerId: r.playerId, token: r.token, ships: {}, salt: null };
-      persist();
+      // Reuse the token of an earlier attempt: if that one reached the server, this gets the seat back.
+      const p = { name, token: loadPending(code)?.token ?? newToken() };
+      savePending(code, p);
+      await sendJoin(p);
     });
+  }
+
+  // A join whose reply never arrived (reload, network drop): finish it now.
+  // svelte-ignore state_referenced_locally
+  const unfinished = local ? null : loadPending(code);
+  if (unfinished) {
+    busy = true;
+    sendJoin(unfinished)
+      .catch((e) => {
+        // The server answered (name taken by someone else, game started…): that seat isn't ours.
+        // On a network error keep the token for the next attempt.
+        if (e instanceof ApiError) clearPending(code);
+      })
+      .finally(() => (busy = false));
   }
 
   function setShips(ships: Ships) {
