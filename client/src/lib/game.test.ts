@@ -6,8 +6,10 @@ import {
   commitmentOf,
   computeHits,
   label,
+  lineBetween,
   randomFleet,
   shipFrom,
+  snapLine,
   validateFleet,
   verifyReveal,
   type Ships,
@@ -26,6 +28,15 @@ assert.deepEqual(shipFrom(0, 15, 3), [0, 15, 30]); // diagonal A1-B2-C3
 assert.deepEqual(shipFrom(13, 12, 2), [13, 12]); // leftward
 assert.equal(shipFrom(0, 2 * 14 + 1, 3), null); // knight move isn't a line
 assert.equal(shipFrom(12, 13, 3), null); // runs off the grid
+
+assert.deepEqual(lineBetween(0, 30), [0, 15, 30]); // diagonal A1-C3
+assert.deepEqual(lineBetween(3, 0), [3, 2, 1, 0]);
+assert.deepEqual(lineBetween(5, 5), [5]);
+assert.equal(lineBetween(0, 29), null);
+assert.equal(snapLine(0, 3 * 14 + 1), 3 * 14); // steep: snaps to the column
+assert.equal(snapLine(0, 14 + 5), 5); // shallow: snaps to the row
+assert.equal(snapLine(0, 3 * 14 + 2), 3 * 14 + 3); // near-diagonal
+assert.equal(snapLine(12, 2 * 14 + 13), 14 + 13); // diagonal kept on the grid
 
 const fleet: Ships = { B: [0, 1, 2, 3, 4], C: [14, 15, 16, 17], D: [28, 29, 30], S: [42, 43] };
 assert.equal(validateFleet(fleet), null);

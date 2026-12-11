@@ -20,15 +20,28 @@
     /** Another player's revealed ship (after the game). */
     overlay?: ShipType | null;
   }
+
+  /** One opponent's notes as drawn on the grid. */
+  export interface NoteLayer {
+    id: number;
+    color: string;
+    lines: [number, number][];
+    marks: Record<string, 'x' | '?'>;
+    /** Drawn faintly (another opponent's notes in the background). */
+    faint?: boolean;
+  }
 </script>
 
 <script lang="ts">
-  import { COLS, SIZE, label } from './lib/game.ts';
+  import { COLS, SIZE, colOf, label, rowOf } from './lib/game.ts';
 
   let {
     cells,
     placing = false,
     clickable = false,
+    drawing = false,
+    notes = [],
+    notePreview = null,
     ondown,
     onup,
     onhover,
@@ -36,12 +49,19 @@
     cells: CellView[];
     placing?: boolean;
     clickable?: boolean;
+    /** Drags draw notes: keep touch drags from scrolling the page. */
+    drawing?: boolean;
+    notes?: NoteLayer[];
+    notePreview?: { a: number; b: number; color: string } | null;
     ondown?: (c: number) => void;
     onup?: (c: number) => void;
     onhover?: (c: number | null) => void;
   } = $props();
 
   const idx = [...Array(SIZE).keys()];
+  /** Cell center in the SVG's cell coordinates. */
+  const cx = (c: number) => colOf(c) + 0.5;
+  const cy = (c: number) => rowOf(c) + 0.5;
 
   function cellFrom(e: PointerEvent): number | null {
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-cell]') as HTMLElement | null;
@@ -70,6 +90,7 @@
   <div
     class="board"
     class:placing
+    class:drawing
     class:clickable
     role="grid"
     tabindex="-1"
@@ -104,6 +125,33 @@
     <svg class="zones" viewBox="0 0 14 14" preserveAspectRatio="none" aria-hidden="true">
       <path d="M4 0V14M10 0V14M0 4H14M0 10H14" />
     </svg>
+    {#if notes.length || notePreview}
+      <svg class="notes" viewBox="0 0 14 14" aria-hidden="true">
+        {#each notes as layer (layer.id)}
+          <g class:faint={layer.faint} style:--c={layer.color}>
+            {#each layer.lines as [a, b]}
+              <line class="ln" x1={cx(a)} y1={cy(a)} x2={cx(b)} y2={cy(b)} />
+            {/each}
+            {#each Object.entries(layer.marks) as [k, kind] (k)}
+              {@const x = cx(Number(k))}
+              {@const y = cy(Number(k))}
+              {#if kind === 'x'}
+                <path class="mk" d="M{x - 0.32} {y - 0.32}L{x + 0.32} {y + 0.32}M{x + 0.32} {y - 0.32}L{x - 0.32} {y + 0.32}" />
+              {:else}
+                <circle class="mk" cx={x} cy={y} r="0.36" />
+                <text class="q" {x} y={y + 0.02}>?</text>
+              {/if}
+            {/each}
+          </g>
+        {/each}
+        {#if notePreview}
+          {@const { a, b } = notePreview}
+          <g class="preview" style:--c={notePreview.color}>
+            <line class="ln" x1={cx(a)} y1={cy(a)} x2={cx(b)} y2={cy(b)} />
+          </g>
+        {/if}
+      </svg>
+    {/if}
   </div>
   <div class="labels rows right">{#each idx as r}<span>{r + 1}</span>{/each}</div>
   <div class="labels cols bottom">{#each idx as c}<span>{COLS[c]}</span>{/each}</div>
@@ -155,7 +203,8 @@
     background: #fff;
     outline: none;
   }
-  .board.placing {
+  .board.placing,
+  .board.drawing {
     touch-action: none;
   }
   .board.placing .cell,
@@ -236,5 +285,39 @@
     stroke-width: 3px;
     vector-effect: non-scaling-stroke;
     fill: none;
+  }
+  .notes {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .notes g {
+    stroke: var(--c);
+    fill: none;
+    stroke-linecap: round;
+  }
+  .notes .ln {
+    stroke-width: 0.3;
+    stroke-opacity: 0.5;
+  }
+  .notes .mk {
+    stroke-width: 0.09;
+  }
+  .notes .q {
+    fill: var(--c);
+    stroke: none;
+    font: bold 0.5px 'Liberation Sans', Arial, sans-serif;
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+  .notes g.faint {
+    opacity: 0.35;
+  }
+  .notes g.preview .ln {
+    stroke-opacity: 0.8;
+    stroke-dasharray: 0.3 0.25;
+    stroke-width: 0.22;
   }
 </style>

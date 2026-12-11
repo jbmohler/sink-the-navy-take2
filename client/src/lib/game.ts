@@ -47,6 +47,41 @@ export function shipFrom(from: number, toward: number, len: number): number[] | 
   return cells;
 }
 
+/** Cells from `a` to `b` inclusive, if they lie on one row, column or diagonal. */
+export function lineBetween(a: number, b: number): number[] | null {
+  const dr = rowOf(b) - rowOf(a);
+  const dc = colOf(b) - colOf(a);
+  if (dr !== 0 && dc !== 0 && Math.abs(dr) !== Math.abs(dc)) return null;
+  const n = Math.max(Math.abs(dr), Math.abs(dc));
+  const cells: number[] = [];
+  for (let i = 0; i <= n; i++) cells.push(cellAt(rowOf(a) + Math.sign(dr) * i, colOf(a) + Math.sign(dc) * i));
+  return cells;
+}
+
+/**
+ * The end cell of the line from `a` that best follows the direction toward `b`,
+ * snapped to the nearest of the 8 directions and kept on the grid.
+ */
+export function snapLine(a: number, b: number): number {
+  const dr = rowOf(b) - rowOf(a);
+  const dc = colOf(b) - colOf(a);
+  const adr = Math.abs(dr);
+  const adc = Math.abs(dc);
+  const TAN_67_5 = 2.414;
+  if (adc > TAN_67_5 * adr) return cellAt(rowOf(a), colOf(b));
+  if (adr > TAN_67_5 * adc) return cellAt(rowOf(b), colOf(a));
+  const sr = Math.sign(dr);
+  const sc = Math.sign(dc);
+  let n = Math.round((adr + adc) / 2);
+  const fits = (k: number) => {
+    const r = rowOf(a) + sr * k;
+    const c = colOf(a) + sc * k;
+    return r >= 0 && r < SIZE && c >= 0 && c < SIZE;
+  };
+  while (n > 0 && !fits(n)) n--;
+  return cellAt(rowOf(a) + sr * n, colOf(a) + sc * n);
+}
+
 /** True if the cells form a contiguous straight line (row, column or diagonal). */
 export function isStraight(cells: number[]): boolean {
   if (cells.length < 2) return false;

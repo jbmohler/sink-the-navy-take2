@@ -14,6 +14,10 @@
     verification = null,
     canKick = false,
     showingBoard = false,
+    noteColor = null,
+    notesActive = false,
+    hasNotes = false,
+    onnotes,
     onturn,
     onkick,
     ontoggleboard,
@@ -28,6 +32,11 @@
     verification?: Verification | null;
     canKick?: boolean;
     showingBoard?: boolean;
+    /** Set when I can draw notes about this player. */
+    noteColor?: string | null;
+    notesActive?: boolean;
+    hasNotes?: boolean;
+    onnotes?: () => void;
     onturn?: (n: number) => void;
     onkick?: () => void;
     ontoggleboard?: () => void;
@@ -36,10 +45,27 @@
   const out = $derived(player.eliminated || player.kicked);
 </script>
 
-<div class="card" class:me={isMe} class:out class:shooter={isShooter} class:winner={isWinner}>
+<div
+  class="card"
+  class:me={isMe}
+  class:out
+  class:shooter={isShooter}
+  class:winner={isWinner}
+  class:noting={notesActive}
+  style:--nc={noteColor}
+>
   <div class="name" title={player.online ? 'online' : 'offline'}>
     <span class="dot" class:online={player.online}></span>
-    <span class="nm">{player.name}</span>
+    {#if noteColor}
+      <button
+        class="nm notes-btn"
+        aria-pressed={notesActive}
+        title={notesActive ? 'Stop drawing notes' : `Draw notes about ${player.name}`}
+        onclick={onnotes}
+      >{player.name} <span class="pen" class:has={hasNotes}>✎</span></button>
+    {:else}
+      <span class="nm">{player.name}</span>
+    {/if}
     {#if isMe}<span class="tag">you</span>{/if}
     {#if isHost}<span class="tag" title="Host">host</span>{/if}
     {#if isWinner}<span class="tag win">winner</span>{/if}
@@ -109,6 +135,30 @@
   }
   .card.out {
     opacity: 0.55;
+  }
+  .card.noting {
+    border-color: var(--nc);
+    box-shadow: 0 0 0 2px var(--nc);
+    opacity: 1;
+  }
+  .notes-btn {
+    all: unset;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .notes-btn:focus-visible {
+    outline: 2px solid var(--nc);
+  }
+  .pen {
+    font-weight: normal;
+    color: var(--nc);
+    opacity: 0.45;
+  }
+  .pen.has,
+  .card.noting .pen {
+    opacity: 1;
   }
   .name {
     display: flex;

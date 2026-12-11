@@ -184,6 +184,26 @@ label {
   justify-content: space-between;
   border-color: #e05a00;
 }
+.tools.notes {
+  border-color: var(--nc);
+  box-shadow: 0 0 0 1px var(--nc) inset;
+}
+.notes-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.8rem;
+  align-items: center;
+}
+.notes-head .who {
+  color: var(--nc);
+}
+.tools.notes .palette button.sel {
+  border-color: var(--nc);
+  box-shadow: 0 0 0 2px var(--nc) inset;
+}
+.tools.notes .hint {
+  margin: 0.4rem 0 0;
+}
 .under {
   display: flex;
   flex-wrap: wrap;

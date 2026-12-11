@@ -37,6 +37,10 @@ type, automatically. When the game ends, every client reveals its board and salt
 other client then checks that the board matches the hash, is a legal fleet, and agrees with
 every hit report that player made. A ✓ or ⚠ appears on each navy card.
 
+Tap an opponent's name on their navy card to draw private notes about them on the grid: lines
+(snapped to rows, columns and diagonals), ✕ and ? marks. Notes stay in this browser and are
+included in the backup file; they are never sent to the server.
+
 Your board is kept in `localStorage`. Use **Download backup** if you might switch browsers
 mid-game; the backup also holds your player token, so it restores your seat too.
 

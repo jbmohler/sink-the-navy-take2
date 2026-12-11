@@ -1,5 +1,6 @@
 // Per-game secrets kept only in this browser: player token, ship placement and salt.
 import type { Ships } from './game.ts';
+import { loadNotes, saveNotes } from './notes.ts';
 
 export interface LocalGame {
   code: string;
@@ -62,9 +63,10 @@ export function clearLocal(code: string): void {
   localStorage.removeItem(key(code));
 }
 
-/** Downloads a backup of the secrets (including the token) as a JSON file. */
+/** Downloads a backup of the secrets (including the token) and my notes as a JSON file. */
 export function exportLocal(g: LocalGame): void {
-  const blob = new Blob([JSON.stringify({ format: 'sink-the-navy-backup-1', ...g }, null, 2)], {
+  const data = { format: 'sink-the-navy-backup-1', ...g, notes: loadNotes(g.code) };
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
     type: 'application/json',
   });
   const a = document.createElement('a');
@@ -86,5 +88,6 @@ export async function importLocal(file: File, code: string): Promise<LocalGame> 
     salt: data.salt ?? null,
   };
   saveLocal(g);
+  if (data.notes && typeof data.notes === 'object') saveNotes(code, data.notes);
   return g;
 }

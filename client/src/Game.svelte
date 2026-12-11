@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Grid, { type CellView } from './Grid.svelte';
+  import Grid, { type CellView, type NoteLayer } from './Grid.svelte';
   import NavyCard from './NavyCard.svelte';
   import { api, subscribe, ApiError, type GameState, type PlayerState } from './lib/api.ts';
   import {
@@ -14,6 +14,7 @@
     randomSalt,
     shipAt,
     shipFrom,
+    snapLine,
     validateFleet,
     verifyReveal,
     type ShipType,
@@ -31,6 +32,18 @@
     savePending,
     type LocalGame,
   } from './lib/local.ts';
+  import {
+    NOTE_COLORS,
+    addLine,
+    emptyNotes,
+    eraseAt,
+    hasNotes,
+    loadNotes,
+    saveNotes,
+    toggleMark,
+    type AllNotes,
+    type Notes,
+  } from './lib/notes.ts';
 
   let { code }: { code: string } = $props();
 
@@ -62,6 +75,15 @@
   let showMine = $state(true);
   let reportedTurn = $state(0);
   let revealState = $state<'idle' | 'sent' | 'failed'>('idle');
+
+  // Notes about opponents (private to this browser)
+  // svelte-ignore state_referenced_locally
+  let notes = $state<AllNotes>(loadNotes(code));
+  let notesFor = $state<number | null>(null);
+  const NOTE_TOOLS = [['line', '╱ Line'], ['x', '✕ Mark'], ['?', '? Mark'], ['erase', 'Eraser']] as const;
+  let noteTool = $state<(typeof NOTE_TOOLS)[number][0]>('line');
+  let noteStart = $state<number | null>(null);
+  let showAllNotes = $state(false);
 
   const token = $derived(local?.token);
   const myShips = $derived<Ships>(local?.ships ?? {});
@@ -146,6 +168,26 @@
     if (!cells) return null;
     const others = SHIP_TYPES.filter((t) => t !== selected).flatMap((t) => myShips[t] ?? []);
     return { cells, ok: !cells.some((c) => others.includes(c)) };
+  });
+
+  const canNote = (p: PlayerState) => gs?.phase !== 'lobby' && p.id !== me?.id;
+  const noteColor = (id: number) => NOTE_COLORS[((seat.get(id) ?? id) - 1) % NOTE_COLORS.length];
+
+  const noteLayers = $derived<NoteLayer[]>(
+    (gs?.players ?? [])
+      .filter((p) => canNote(p) && (p.id === notesFor || showAllNotes) && hasNotes(notes[p.id]))
+      .map((p) => ({
+        id: p.id,
+        color: noteColor(p.id),
+        ...notes[p.id],
+        faint: notesFor !== null && p.id !== notesFor,
+      })),
+  );
+
+  const notePreview = $derived.by(() => {
+    if (notesFor === null || noteTool !== 'line' || noteStart === null || hover === null) return null;
+    const b = snapLine(noteStart, hover);
+    return b === noteStart ? null : { a: noteStart, b, color: noteColor(notesFor) };
   });
 
   const overlayShips = $derived(boardOf !== null ? (byId.get(boardOf)?.reveal?.ships ?? null) : null);
@@ -333,6 +375,7 @@
 
   function onDown(c: number) {
     downCell = c;
+    noteStart = notesFor !== null && noteTool === 'line' ? c : null;
     if (!placing) return;
     const t = shipAt(myShips, c);
     if (anchor === null && t) {
@@ -363,6 +406,21 @@
       dragStart = null;
       return;
     }
+    if (notesFor !== null) {
+      const start = noteStart;
+      noteStart = null;
+      if (noteTool === 'line' && start !== null && start !== c) {
+        const end = snapLine(start, c);
+        if (end !== start) editNotes((n) => addLine(n, start, end));
+        downCell = null;
+        return;
+      }
+      if (noteTool !== 'line' && downCell === c) {
+        downCell = null;
+        editNotes((n) => (noteTool === 'erase' ? eraseAt(n, c) : toggleMark(n, c, noteTool as 'x' | '?')));
+        return;
+      }
+    }
     if (downCell !== c) return;
     downCell = null;
     if (myTurn && !shotTurn.has(c)) {
@@ -373,6 +431,23 @@
     }
     const n = shotTurn.get(c);
     if (n !== undefined) toggleHighlight(n);
+  }
+
+  function editNotes(fn: (n: Notes) => Notes) {
+    if (notesFor === null) return;
+    notes = { ...notes, [notesFor]: fn(notes[notesFor] ?? emptyNotes()) };
+    saveNotes(code, $state.snapshot(notes) as AllNotes);
+  }
+
+  function toggleNotes(id: number) {
+    notesFor = notesFor === id ? null : id;
+    noteTool = 'line';
+    noteStart = null;
+  }
+
+  function clearNotesFor() {
+    if (notesFor === null || !confirm(`Clear all your notes on ${nameOf(notesFor)}?`)) return;
+    editNotes(() => emptyNotes());
   }
 
   function toggleHighlight(n: number) {
@@ -442,6 +517,7 @@
     if (!file) return;
     try {
       local = await importLocal(file, code);
+      notes = loadNotes(code);
       reportedTurn = 0;
       revealState = 'idle';
       error = '';
@@ -456,6 +532,8 @@
 
   const shareUrl = $derived(`${location.origin}/g/${code}`);
 </script>
+
+<svelte:window onpointerup={() => (noteStart = null)} />
 
 {#if notFound}
   <p class="error">No game with code <b>{code}</b>. It may have expired.</p>
@@ -529,10 +607,42 @@
     </div>
   {/if}
 
+  {#if notesFor !== null}
+    <div class="panel tools notes" style:--nc={noteColor(notesFor)}>
+      <div class="notes-head">
+        <span>Notes on <b class="who">{nameOf(notesFor)}</b></span>
+        <div class="palette" role="radiogroup" aria-label="Note tool">
+          {#each NOTE_TOOLS as [t, text]}
+            <button role="radio" aria-checked={noteTool === t} class:sel={noteTool === t} onclick={() => (noteTool = t)}>
+              {text}
+            </button>
+          {/each}
+        </div>
+        <div class="buttons">
+          <button onclick={clearNotesFor} disabled={!hasNotes(notes[notesFor])}>Clear all</button>
+          <button class="primary" onclick={() => toggleNotes(notesFor!)}>Done</button>
+        </div>
+      </div>
+      <p class="hint">
+        {#if noteTool === 'line'}
+          Drag across the grid to draw a line; a tap still works as usual.
+        {:else if noteTool === 'erase'}
+          Tap a mark or a line to erase it.
+        {:else}
+          Tap a cell to mark it; tap again to remove the mark.
+        {/if}
+        Notes are private and stay in this browser.
+      </p>
+    </div>
+  {/if}
+
   <Grid
     {cells}
     {placing}
-    clickable={myTurn || shotTurn.size > 0}
+    drawing={notesFor !== null}
+    notes={noteLayers}
+    {notePreview}
+    clickable={myTurn || shotTurn.size > 0 || notesFor !== null}
     ondown={onDown}
     onup={onUp}
     onhover={(c) => (hover = c)}
@@ -547,6 +657,9 @@
     {/if}
     {#if local && gs.phase !== 'lobby'}
       <label class="check"><input type="checkbox" bind:checked={showMine} /> show my ships</label>
+    {/if}
+    {#if gs.phase !== 'lobby' && gs.players.some((p) => canNote(p) && hasNotes(notes[p.id]))}
+      <label class="check"><input type="checkbox" bind:checked={showAllNotes} /> show notes on everyone</label>
     {/if}
   </div>
 
@@ -565,6 +678,10 @@
           verification={verifications.get(p.id) ?? null}
           canKick={canKick(p)}
           showingBoard={boardOf === p.id}
+          noteColor={canNote(p) ? noteColor(p.id) : null}
+          notesActive={notesFor === p.id}
+          hasNotes={hasNotes(notes[p.id])}
+          onnotes={() => toggleNotes(p.id)}
           onturn={toggleHighlight}
           onkick={() => kick(p)}
           ontoggleboard={() => (boardOf = boardOf === p.id ? null : p.id)}
