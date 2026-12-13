@@ -1,6 +1,7 @@
 <script lang="ts">
   import Grid, { type CellView, type NoteLayer } from './Grid.svelte';
   import NavyCard from './NavyCard.svelte';
+  import Help from './Help.svelte';
   import { api, subscribe, ApiError, type GameState, type PlayerState } from './lib/api.ts';
   import {
     SHIP_LEN,
@@ -526,9 +527,15 @@
     }
   }
 
+  let copied = $state(false);
   function copyLink() {
-    navigator.clipboard?.writeText(location.href);
+    navigator.clipboard?.writeText(shareUrl).then(() => {
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    });
   }
+
+  let footOpen = $state(false);
 
   const shareUrl = $derived(`${location.origin}/g/${code}`);
 </script>
@@ -541,13 +548,16 @@
 {:else if !gs}
   <p>Loading game {code}…</p>
 {:else}
-  <div class="statusbar" class:mine={myTurn} class:over={gs.phase === 'finished'}>
-    <span class="code">Game {gs.code}</span>
+  <header class="statusbar" class:mine={myTurn} class:over={gs.phase === 'finished'}>
+    <a class="home" href="/" title="Sink the Navy — home" aria-label="Home">⚓</a>
     <span class="status">{status}</span>
-    {#if !connected}<span class="conn">reconnecting…</span>{/if}
-  </div>
+    {#if !connected}<span class="conn" title="Reconnecting…">offline</span>{/if}
+  </header>
 
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+    <p class="error" role="alert" onclick={() => (error = '')}>{error}</p>
+  {/if}
 
   {#if boardMismatch}
     <div class="warn">
@@ -563,10 +573,14 @@
       <button class="primary" type="submit" disabled={busy || !joinName.trim()}>Join game</button>
     </form>
   {:else if !local}
-    <p class="note">
-      You're watching this game.
-      <label class="filebtn">Restore a backup<input type="file" accept=".json" onchange={onImport} /></label>
-    </p>
+    <div class="panel tools row">
+      <span>You're watching this game.</span>
+      <label class="filebtn small">Restore a backup<input type="file" accept=".json" onchange={onImport} /></label>
+      <Help label="About watching">
+        Anyone with the link can watch. If you were playing in another browser, restore the backup file you
+        downloaded there to take your seat here.
+      </Help>
+    </div>
   {/if}
 
   {#if placing}
@@ -576,34 +590,60 @@
           <button
             role="radio"
             aria-checked={selected === t}
+            aria-label="{SHIP_NAME[t]} ({SHIP_LEN[t]})"
+            title="{SHIP_NAME[t]} ({SHIP_LEN[t]})"
             class:sel={selected === t}
             class:done={!!myShips[t]?.length}
             onclick={() => { selected = t; anchor = null; }}
           >
-            {t} · {SHIP_NAME[t]} ({SHIP_LEN[t]}){myShips[t]?.length ? ' ✓' : ''}
+            <b>{t}</b><span class="long">&nbsp;· {SHIP_NAME[t]}</span> {SHIP_LEN[t]}{myShips[t]?.length ? ' ✓' : ''}
           </button>
         {/each}
       </div>
-      <p class="hint">
-        Drag from one end of the {SHIP_NAME[selected].toLowerCase()} in its direction, or tap one end then
-        another cell along the line. Tap a placed ship to pick it up.
-      </p>
       <div class="buttons">
         <button onclick={() => setShips(randomFleet())}>Random</button>
         <button onclick={() => setShips({})}>Clear</button>
         <button class="primary" onclick={confirmPlacement} disabled={busy || validateFleet(myShips) !== null}>
           Confirm placement
         </button>
+        <Help label="How to place ships">
+          Placing the <b>{SHIP_NAME[selected].toLowerCase()}</b> ({SHIP_LEN[selected]} cells): drag from one end in
+          its direction, or tap one end then another cell along the line. Ships may run along a row, column or
+          diagonal. Tap a placed ship to pick it up again.
+        </Help>
       </div>
+    </div>
+  {/if}
+
+  {#if gs.phase === 'lobby' && me?.ready}
+    <div class="panel tools row">
+      {#if isHost}
+        <button
+          class="primary"
+          onclick={() => run(() => api.start(code, local!.token))}
+          disabled={busy || gs.players.length < 2 || gs.players.some((p) => !p.ready)}
+        >
+          Start game
+        </button>
+      {:else}
+        <span>Waiting for {nameOf(gs.hostId)} to start.</span>
+      {/if}
+      <button onclick={editPlacement} disabled={busy}>Change my placement</button>
     </div>
   {/if}
 
   {#if myTurn}
     <div class="panel tools fire">
       <span>Shots: {pending.length} / {gs.shotsAllowed} {pending.length ? '— ' + pending.map(label).join(', ') : ''}</span>
-      <button class="primary" disabled={busy || pending.length !== gs.shotsAllowed} onclick={fire}>
-        Fire {gs.shotsAllowed} shot{gs.shotsAllowed === 1 ? '' : 's'}
-      </button>
+      <div class="buttons">
+        <button class="primary" disabled={busy || pending.length !== gs.shotsAllowed} onclick={fire}>
+          Fire {gs.shotsAllowed} shot{gs.shotsAllowed === 1 ? '' : 's'}
+        </button>
+        <Help label="How to fire">
+          Tap empty cells to aim; tap an aimed cell again to un-aim. You get one shot for each ship you still
+          have afloat. Each navy then reports how many shots hit each of its ships, but not which cells.
+        </Help>
+      </div>
     </div>
   {/if}
 
@@ -621,18 +661,18 @@
         <div class="buttons">
           <button onclick={clearNotesFor} disabled={!hasNotes(notes[notesFor])}>Clear all</button>
           <button class="primary" onclick={() => toggleNotes(notesFor!)}>Done</button>
+          <Help label="How notes work">
+            {#if noteTool === 'line'}
+              Drag across the grid to draw a line; a tap still works as usual.
+            {:else if noteTool === 'erase'}
+              Tap a mark or a line to erase it.
+            {:else}
+              Tap a cell to mark it; tap again to remove the mark.
+            {/if}
+            Notes are private and stay in this browser.
+          </Help>
         </div>
       </div>
-      <p class="hint">
-        {#if noteTool === 'line'}
-          Drag across the grid to draw a line; a tap still works as usual.
-        {:else if noteTool === 'erase'}
-          Tap a mark or a line to erase it.
-        {:else}
-          Tap a cell to mark it; tap again to remove the mark.
-        {/if}
-        Notes are private and stay in this browser.
-      </p>
     </div>
   {/if}
 
@@ -648,27 +688,12 @@
     onhover={(c) => (hover = c)}
   />
 
-  <div class="under">
-    {#if lastSummary}
-      <button class="summary" onclick={() => toggleHighlight(recentTurn)}>{lastSummary}</button>
-    {/if}
-    {#if highlightTurn !== null}
-      <span class="hlnote">Highlighting turn {highlightTurn} <button class="link" onclick={() => (highlightTurn = null)}>clear</button></span>
-    {/if}
-    {#if local && gs.phase !== 'lobby'}
-      <label class="check"><input type="checkbox" bind:checked={showMine} /> show my ships</label>
-    {/if}
-    {#if gs.phase !== 'lobby' && gs.players.some((p) => canNote(p) && hasNotes(notes[p.id]))}
-      <label class="check"><input type="checkbox" bind:checked={showAllNotes} /> show notes on everyone</label>
-    {/if}
-  </div>
-
   <div class="cards">
     {#each cardOrder as p (p.id)}
       <div class="card-wrap">
-        {#if seat.has(p.id)}<span class="ordinal">{seat.get(p.id)}</span>{/if}
         <NavyCard
           player={p}
+          seat={seat.get(p.id) ?? null}
           isMe={p.id === me?.id}
           isHost={p.id === gs.hostId}
           isShooter={gs.phase === 'playing' && p.id === gs.currentPlayerId}
@@ -693,56 +718,72 @@
     {/each}
   </div>
 
-  <div class="panel footer">
-    {#if gs.phase === 'lobby'}
-      <div class="share">
-        Invite players with code <b class="bigcode">{gs.code}</b> or link
-        <a href={shareUrl}>{shareUrl}</a>
-        <button class="small" onclick={copyLink}>copy</button>
-      </div>
-      <div class="buttons">
-        {#if me?.ready}
-          <button onclick={editPlacement} disabled={busy}>Change my placement</button>
+  <div class="foot-spacer" aria-hidden="true"></div>
+
+  <footer class="gamefoot" class:open={footOpen}>
+    {#if footOpen}
+      <div class="drawer">
+        {#if gs.phase !== 'lobby'}
+          <div class="row">
+            {#if local}<label class="check"><input type="checkbox" bind:checked={showMine} /> show my ships</label>{/if}
+            {#if gs.players.some((p) => canNote(p) && hasNotes(notes[p.id]))}
+              <label class="check"><input type="checkbox" bind:checked={showAllNotes} /> show notes on everyone</label>
+            {/if}
+          </div>
         {/if}
-        {#if isHost}
-          <button
-            class="primary"
-            onclick={() => run(() => api.start(code, local!.token))}
-            disabled={busy || gs.players.length < 2 || gs.players.some((p) => !p.ready)}
-          >
-            Start game
-          </button>
+        <div class="share">
+          Invite with code <b class="bigcode">{gs.code}</b> or link <a href={shareUrl}>{shareUrl}</a>
+          <button class="small" onclick={copyLink}>{copied ? 'copied' : 'copy'}</button>
+        </div>
+        {#if local?.salt}
+          <div class="backup">
+            <span>Your board is stored only in this browser; keep a backup to play from elsewhere.</span>
+            <span class="buttons">
+              <button class="small" onclick={() => local && exportLocal($state.snapshot(local) as LocalGame)}>Download backup</button>
+              <label class="filebtn small">Restore backup<input type="file" accept=".json" onchange={onImport} /></label>
+            </span>
+          </div>
         {/if}
-        {#if me}<button onclick={leave} disabled={busy}>Leave game</button>{/if}
+        {#if gs.turns.length}
+          <div class="history">
+            <b>Turn history</b> <span class="muted">(tap a turn to highlight its shots)</span>
+            <ol>
+              {#each [...gs.turns].reverse() as t (t.n)}
+                <li>
+                  <button class="link" onclick={() => toggleHighlight(t.n)}>Turn {t.n}</button>
+                  {nameOf(t.shooter)}: {t.cells.map(label).join(', ')} —
+                  {#if !t.done}
+                    <i>reporting…</i>
+                  {:else}
+                    {@const h = t.reports.filter((r) => SHIP_TYPES.some((k) => r.hits[k] > 0))}
+                    {h.length
+                      ? h.map((r) => `${nameOf(r.player)} ${SHIP_TYPES.filter((k) => r.hits[k]).map((k) => `${k}×${r.hits[k]}`).join(' ')}`).join('; ')
+                      : 'no hits'}
+                  {/if}
+                </li>
+              {/each}
+            </ol>
+          </div>
+        {/if}
+        {#if me && gs.phase === 'lobby'}
+          <div><button class="small" onclick={leave} disabled={busy}>Leave game</button></div>
+        {/if}
       </div>
     {/if}
-    {#if local?.salt}
-      <div class="backup">
-        Your board is stored only in this browser.
-        <button class="small" onclick={() => local && exportLocal($state.snapshot(local) as LocalGame)}>Download backup</button>
-        <label class="filebtn small">Restore backup<input type="file" accept=".json" onchange={onImport} /></label>
-      </div>
-    {/if}
-    {#if gs.turns.length}
-      <details class="history">
-        <summary>Turn history</summary>
-        <ol>
-          {#each [...gs.turns].reverse() as t (t.n)}
-            <li>
-              <button class="link" onclick={() => toggleHighlight(t.n)}>Turn {t.n}</button>
-              {nameOf(t.shooter)}: {t.cells.map(label).join(', ')} —
-              {#if !t.done}
-                <i>reporting…</i>
-              {:else}
-                {@const h = t.reports.filter((r) => SHIP_TYPES.some((k) => r.hits[k] > 0))}
-                {h.length
-                  ? h.map((r) => `${nameOf(r.player)} ${SHIP_TYPES.filter((k) => r.hits[k]).map((k) => `${k}×${r.hits[k]}`).join(' ')}`).join('; ')
-                  : 'no hits'}
-              {/if}
-            </li>
-          {/each}
-        </ol>
-      </details>
-    {/if}
-  </div>
+    <div class="bar">
+      {#if highlightTurn !== null}
+        <button class="summary hl" onclick={() => (highlightTurn = null)}>Turn {highlightTurn} highlighted ✕</button>
+      {:else if lastSummary}
+        <button class="summary" onclick={() => toggleHighlight(recentTurn)}>{lastSummary}</button>
+      {:else}
+        <span class="summary">
+          Game <b class="bigcode">{gs.code}</b>
+          {#if gs.phase === 'lobby'}<button class="small" onclick={copyLink}>{copied ? 'link copied' : 'copy link'}</button>{/if}
+        </span>
+      {/if}
+      <button class="more" aria-expanded={footOpen} aria-label={footOpen ? 'Hide game info' : 'Show game info'} onclick={() => (footOpen = !footOpen)}>
+        {footOpen ? '▾' : '▴'}
+      </button>
+    </div>
+  </footer>
 {/if}

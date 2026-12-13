@@ -55,6 +55,7 @@ await alice.getByRole('button', { name: 'Confirm placement' }).click();
 await bob.getByRole('button', { name: 'Random' }).click();
 await bob.getByRole('button', { name: 'Confirm placement' }).click();
 await bob.screenshot({ path: `${OUT}/2-bob-lobby.png`, fullPage: true });
+await bob.screenshot({ path: `${OUT}/2b-bob-lobby-viewport.png` });
 
 await alice.getByRole('button', { name: 'Start game' }).click();
 await alice.waitForSelector('text=/Turn 1/');
@@ -86,6 +87,7 @@ for (let turn = 0; turn < 120; turn++) {
     await alice.locator('.board .shot').first().click(); // highlight turn 1
     await alice.screenshot({ path: `${OUT}/4-midgame.png`, fullPage: true });
     await bob.screenshot({ path: `${OUT}/5-midgame-phone.png`, fullPage: true });
+    await bob.screenshot({ path: `${OUT}/5b-midgame-phone-viewport.png` });
     await alice.locator('.board .shot').first().click();
 
     // Notes on Bob: a dragged line (snapped to a diagonal), a ✕ mark, then erase the line.
@@ -103,11 +105,15 @@ for (let turn = 0; turn < 120; turn++) {
     assert.equal(await alice.locator('.notes .ln').count(), 0, 'line erased');
     await alice.getByRole('button', { name: 'Done' }).click();
     assert.equal(await alice.locator('.notes').count(), 0, 'notes hidden when not selected');
+    await alice.getByRole('button', { name: 'Show game info' }).click();
     await alice.getByLabel('show notes on everyone').check();
     assert.equal(await alice.locator('.notes path.mk').count(), 1, 'show all');
+    await alice.screenshot({ path: `${OUT}/4d-footer-open.png` });
     await alice.reload();
+    await alice.getByRole('button', { name: 'Show game info' }).click();
     await alice.getByLabel('show notes on everyone').check();
     assert.equal(await alice.locator('.notes path.mk').count(), 1, 'notes survive reload');
+    await alice.getByRole('button', { name: 'Hide game info' }).click();
   }
 }
 await alice.waitForSelector('text=/Game over/');

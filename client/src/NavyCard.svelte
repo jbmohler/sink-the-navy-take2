@@ -5,6 +5,7 @@
 
   let {
     player,
+    seat = null,
     isMe = false,
     isHost = false,
     isShooter = false,
@@ -23,6 +24,8 @@
     ontoggleboard,
   }: {
     player: PlayerState;
+    /** Position in the turn order (1-based). */
+    seat?: number | null;
     isMe?: boolean;
     isHost?: boolean;
     isShooter?: boolean;
@@ -55,6 +58,7 @@
   style:--nc={noteColor}
 >
   <div class="name" title={player.online ? 'online' : 'offline'}>
+    {#if seat !== null}<span class="seat">{seat}</span>{/if}
     <span class="dot" class:online={player.online}></span>
     {#if noteColor}
       <button
@@ -119,7 +123,9 @@
 <style>
   .card {
     font-family: 'DejaVu Sans Mono', 'Liberation Mono', Menlo, monospace;
-    padding: 0.4rem 0.5rem 0.5rem;
+    font-size: 0.9rem;
+    padding: 0.3rem 0.4rem 0.4rem;
+    min-width: 0;
     border-radius: 6px;
     border: 1px solid transparent;
   }
@@ -168,8 +174,19 @@
     padding-bottom: 2px;
     margin-bottom: 0.3rem;
     min-height: 1.4rem;
+    min-width: 0;
     font-family: 'Liberation Sans', Arial, sans-serif;
     font-weight: bold;
+  }
+  .seat {
+    font-size: 0.75em;
+    font-weight: normal;
+    color: #888;
+    flex: none;
+  }
+  .nm,
+  .notes-btn {
+    min-width: 0;
   }
   .nm {
     overflow: hidden;
@@ -189,6 +206,7 @@
   .tag {
     font-size: 0.7rem;
     font-weight: normal;
+    flex: none;
     background: #e6e6e6;
     border-radius: 3px;
     padding: 0 0.3rem;
@@ -201,7 +219,7 @@
     position: relative;
     display: flex;
     width: max-content;
-    gap: 0.25rem;
+    gap: 0.2em;
     line-height: 1.6;
   }
   /* Sunk ship: a line sweeps across the row and the letters fade (à la a completed task). */
@@ -244,7 +262,7 @@
     min-width: 1.4em;
     height: 1.3em;
     border-bottom: 1px solid #000;
-    font-size: 0.8rem;
+    font-size: 0.85em;
     line-height: 1;
     cursor: pointer;
   }

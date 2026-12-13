@@ -13,8 +13,8 @@
 
 <svelte:window onpopstate={() => (path = location.pathname)} />
 
-<main>
-  <h1><a href="/" onclick={(e) => { e.preventDefault(); navigate('/'); }}>Sink the Navy</a></h1>
+<main class:game={!!match}>
+  {#if !match}<h1><a href="/" onclick={(e) => { e.preventDefault(); navigate('/'); }}>Sink the Navy</a></h1>{/if}
   {#if match}
     {#key match[1].toUpperCase()}
       <Game code={match[1].toUpperCase()} />
