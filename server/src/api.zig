@@ -12,7 +12,9 @@ const Stream = std.net.Stream;
 const PING_MS: i32 = 15_000;
 
 const JoinReq = struct { name: []const u8, token: ?[]const u8 = null };
-const ReadyReq = struct { token: []const u8, commitment: ?[]const u8 = null };
+const ReadyReq = struct { token: []const u8, commitment: ?[]const u8 = null, size: ?u32 = null };
+const Settings = struct { size: ?u32 = null, turnOrder: ?game.TurnOrder = null };
+const SettingsReq = struct { token: []const u8, size: ?u32 = null, turnOrder: ?game.TurnOrder = null };
 const TokenReq = struct { token: []const u8 };
 const ShotsReq = struct { token: []const u8, cells: []u16 };
 const ReportReq = struct { token: []const u8, turn: u32, hits: game.Hits };
@@ -64,7 +66,11 @@ fn route(s: *Store, req: http.Request, segs: []const []const u8, a: Allocator) !
 
     if (segs.len == 2) {
         if (!is_post) return err(a, 405, "Use POST");
-        const e = s.create() catch return err(a, 503, "Too many games");
+        const body: Settings = if (std.mem.trim(u8, req.body, " \t\r\n").len == 0) .{} else std.json.parseFromSliceLeaky(Settings, a, req.body, .{ .ignore_unknown_fields = true }) catch
+            return err(a, 400, "Bad request body");
+        const size = body.size orelse game.DEFAULT_SIZE;
+        if (!game.validSize(size)) return gameError(a, error.BadSize);
+        const e = s.create(@intCast(size), body.turnOrder orelse .standard) catch return err(a, 503, "Too many games");
         return .{ .status = 201, .body = try std.fmt.allocPrint(a, "{{\"code\":\"{s}\"}}", .{e.g.d.code}) };
     }
 
@@ -113,7 +119,11 @@ fn route(s: *Store, req: http.Request, segs: []const []const u8, a: Allocator) !
         if (std.mem.eql(u8, action, "ready")) {
             const body = std.json.parseFromSliceLeaky(ReadyReq, a, req.body, opts) catch
                 return err(a, 400, "Bad request body");
-            break :blk g.setReady(p, body.commitment);
+            break :blk g.setReady(p, body.commitment, body.size);
+        } else if (std.mem.eql(u8, action, "settings")) {
+            const body = std.json.parseFromSliceLeaky(SettingsReq, a, req.body, opts) catch
+                return err(a, 400, "Bad request body");
+            break :blk g.configure(p, body.size, body.turnOrder);
         } else if (std.mem.eql(u8, action, "start")) {
             break :blk g.start(p, std.crypto.random);
         } else if (std.mem.eql(u8, action, "shots")) {
@@ -152,7 +162,7 @@ fn gameError(a: Allocator, e: anyerror) Reply {
         error.NotHost, error.KickNotAllowed, error.NotYourTurn, error.NotPending => 403,
         error.NoSuchPlayer => 404,
         error.OutOfMemory => 500,
-        error.BadName, error.BadCell, error.BadCommitment, error.BadReveal, error.WrongShotCount, error.DuplicateShot => 400,
+        error.BadName, error.BadSize, error.BadCell, error.BadCommitment, error.BadReveal, error.WrongShotCount, error.DuplicateShot => 400,
         else => 409,
     };
     return err(a, status, game.message(e));

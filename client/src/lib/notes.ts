@@ -15,7 +15,10 @@ export interface Notes {
 export type AllNotes = Record<string, Notes>;
 
 /** One color per seat in the turn order. */
-export const NOTE_COLORS = ['#d81b60', '#2e7d32', '#ef6c00', '#8e24aa', '#00897b', '#6d4c41', '#9e9d24', '#546e7a'];
+export const NOTE_COLORS = [
+  '#d81b60', '#2e7d32', '#ef6c00', '#8e24aa', '#00897b', '#6d4c41',
+  '#9e9d24', '#546e7a', '#f06292', '#558b2f', '#bf360c', '#4a148c',
+];
 // (No blues: the grid already uses blue for zones, my ships and the last turn.)
 
 export const emptyNotes = (): Notes => ({ lines: [], marks: {} });
@@ -57,8 +60,8 @@ export function toggleMark(n: Notes, cell: number, kind: MarkKind): Notes {
 }
 
 /** Removes the mark on the cell and every line through it. */
-export function eraseAt(n: Notes, cell: number): Notes {
+export function eraseAt(n: Notes, cell: number, size: number): Notes {
   const marks = { ...n.marks };
   delete marks[cell];
-  return { lines: n.lines.filter(([a, b]) => !lineBetween(a, b)?.includes(cell)), marks };
+  return { lines: n.lines.filter(([a, b]) => !lineBetween(a, b, size)?.includes(cell)), marks };
 }

@@ -2,6 +2,11 @@
 import type { Hits, ShipType, Ships } from './game.ts';
 
 export type Phase = 'lobby' | 'playing' | 'finished';
+export type TurnOrder = 'standard' | 'snake';
+export interface Settings {
+  size?: number;
+  turnOrder?: TurnOrder;
+}
 
 export interface PlayerState {
   id: number;
@@ -25,11 +30,16 @@ export interface TurnState {
   cells: number[];
   reports: { player: number; hits: Hits }[];
   done: boolean;
+  /** Snake order: taken while the rotation runs backward through `order`. */
+  back: boolean;
 }
 
 export interface GameState {
   code: string;
   phase: Phase;
+  /** Cells per side of the square board. */
+  size: number;
+  turnOrder: TurnOrder;
   hostId: number;
   players: PlayerState[];
   order: number[];
@@ -68,13 +78,17 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const g = (code: string, action = '') => `/api/games/${encodeURIComponent(code)}${action ? '/' + action : ''}`;
 
 export const api = {
-  create: () => call<{ code: string }>('POST', '/api/games', {}),
+  create: (settings: Settings = {}) => call<{ code: string }>('POST', '/api/games', settings),
+  /** Host only, in the lobby. A new size un-readies everyone. */
+  settings: (code: string, token: string, settings: Settings) =>
+    call<{}>('POST', g(code, 'settings'), { token, ...settings }),
   state: (code: string) => call<GameState>('GET', g(code)),
   /** `token` is chosen by the client so that a retried join returns the same seat. */
   join: (code: string, name: string, token: string) =>
     call<{ playerId: number; token: string }>('POST', g(code, 'join'), { name, token }),
-  ready: (code: string, token: string, commitment: string | null) =>
-    call<{}>('POST', g(code, 'ready'), { token, commitment }),
+  /** `size` is the board size the ships were placed on; the server refuses a stale one. */
+  ready: (code: string, token: string, commitment: string | null, size?: number) =>
+    call<{}>('POST', g(code, 'ready'), { token, commitment, size }),
   start: (code: string, token: string) => call<{}>('POST', g(code, 'start'), { token }),
   shots: (code: string, token: string, cells: number[]) => call<{}>('POST', g(code, 'shots'), { token, cells }),
   report: (code: string, token: string, turn: number, hits: Hits) =>

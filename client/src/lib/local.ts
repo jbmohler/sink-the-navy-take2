@@ -7,6 +7,8 @@ export interface LocalGame {
   playerId: number;
   token: string;
   ships: Ships;
+  /** Board size the ships were placed on (missing in older saves: 14). */
+  size?: number;
   /** Set once the placement is committed; never changes after that. */
   salt: string | null;
 }
@@ -85,6 +87,7 @@ export async function importLocal(file: File, code: string): Promise<LocalGame> 
     playerId: data.playerId,
     token: data.token,
     ships: data.ships ?? {},
+    size: data.size,
     salt: data.salt ?? null,
   };
   saveLocal(g);

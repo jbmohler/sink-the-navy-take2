@@ -74,7 +74,7 @@ pub const Store = struct {
         return s.games.get(&code);
     }
 
-    pub fn create(s: *Store) !*Entry {
+    pub fn create(s: *Store, size: u8, turn_order: game.TurnOrder) !*Entry {
         s.cleanup(std.time.milliTimestamp());
         if (s.games.count() >= MAX_GAMES) return error.TooManyGames;
         var code: [CODE_LEN]u8 = undefined;
@@ -87,7 +87,13 @@ pub const Store = struct {
         const now = std.time.milliTimestamp();
         e.* = .{ .g = .{ .arena = std.heap.ArenaAllocator.init(s.gpa), .d = undefined } };
         errdefer e.g.arena.deinit();
-        e.g.d = .{ .code = try e.g.alloc().dupe(u8, &code), .createdAt = now, .updatedAt = now };
+        e.g.d = .{
+            .code = try e.g.alloc().dupe(u8, &code),
+            .createdAt = now,
+            .updatedAt = now,
+            .size = size,
+            .turnOrder = turn_order,
+        };
         try s.games.put(s.gpa, e.g.d.code, e);
         try s.save(e);
         return e;

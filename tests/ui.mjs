@@ -17,6 +17,7 @@ const alice = await mk(1000, 1300);
 const bob = await mk(390, 844); // phone-sized
 
 await alice.goto(BASE);
+await alice.getByRole('radio', { name: 'Snake draft' }).click();
 await alice.getByRole('button', { name: 'Create game' }).click();
 await alice.waitForURL(/\/g\/[A-Z0-9]{6}$/);
 const url = alice.url();
@@ -57,11 +58,23 @@ await bob.getByRole('button', { name: 'Confirm placement' }).click();
 await bob.screenshot({ path: `${OUT}/2-bob-lobby.png`, fullPage: true });
 await bob.screenshot({ path: `${OUT}/2b-bob-lobby-viewport.png` });
 
+// The host enlarges the board: everyone must confirm again, ships keep their cells' labels.
+await alice.getByRole('radio', { name: /Large/ }).click();
+await bob.getByText('The board is now 16×16').waitFor();
+assert.equal(await alice.locator('.board .cell').count(), 256);
+assert.equal(await alice.locator('.board .ship').count(), 14, 'ships survive the resize');
+assert.equal(await alice.locator('[data-cell="16"] .ship').count(), 0, 'B2 moved from cell 15 to 17');
+assert.equal(await alice.locator('[data-cell="17"] .ship').count(), 1);
+await alice.getByRole('button', { name: 'Confirm placement' }).click();
+await bob.getByRole('button', { name: 'Confirm placement' }).click();
+await bob.screenshot({ path: `${OUT}/2c-bob-large-lobby.png` });
+
 await alice.getByRole('button', { name: 'Start game' }).click();
 await alice.waitForSelector('text=/Turn 1/');
 
 // Each turn the shooter taps the next unshot cells and fires.
 let nextCell = 0;
+const shooters = []; // who fired, turn by turn
 for (let turn = 0; turn < 120; turn++) {
   const status = await alice.locator('.statusbar .status').innerText();
   if (status.startsWith('Game over')) break;
@@ -81,8 +94,14 @@ for (let turn = 0; turn < 120; turn++) {
     nextCell++;
   }
   if (turn === 2) await shooter.screenshot({ path: `${OUT}/3-aiming.png`, fullPage: true });
+  const before = await shooter.locator('.statusbar .status').innerText();
+  shooters.push(shooter === alice ? 'A' : 'B');
   await btn.click();
-  await shooter.waitForFunction(() => !document.querySelector('.statusbar')?.textContent?.includes('your turn'));
+  // Wait for the next turn to begin (in snake order the same player may shoot again).
+  await shooter.waitForFunction((old) => {
+    const t = document.querySelector('.statusbar .status')?.textContent ?? '';
+    return t !== old && !t.includes('waiting for hit reports');
+  }, before);
   if (turn === 5) {
     await alice.locator('.board .shot').first().click(); // highlight turn 1
     await alice.screenshot({ path: `${OUT}/4-midgame.png`, fullPage: true });
@@ -117,6 +136,10 @@ for (let turn = 0; turn < 120; turn++) {
   }
 }
 await alice.waitForSelector('text=/Game over/');
+// Snake draft with two players: 1, 2, 2, 1, 1, 2 …
+const first = shooters[0];
+const other = first === 'A' ? 'B' : 'A';
+assert.deepEqual(shooters.slice(0, 6), [first, other, other, first, first, other], `snake order: ${shooters.join('')}`);
 await alice.waitForSelector('text=/verified/', { timeout: 5000 });
 const verified = await alice.locator('.verify.ok').count();
 assert.equal(verified, 2, 'both boards should verify');

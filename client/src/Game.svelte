@@ -2,17 +2,19 @@
   import Grid, { type CellView, type NoteLayer } from './Grid.svelte';
   import NavyCard from './NavyCard.svelte';
   import Help from './Help.svelte';
-  import { api, subscribe, ApiError, type GameState, type PlayerState } from './lib/api.ts';
+  import SettingsPicker from './SettingsPicker.svelte';
+  import { api, subscribe, ApiError, type GameState, type PlayerState, type Settings } from './lib/api.ts';
   import {
     SHIP_LEN,
     SHIP_NAME,
     SHIP_TYPES,
-    SIZE,
+    DEFAULT_SIZE,
     commitmentOf,
     computeHits,
     label,
     randomFleet,
     randomSalt,
+    resizeShips,
     shipAt,
     shipFrom,
     snapLine,
@@ -59,6 +61,8 @@
   // svelte-ignore state_referenced_locally
   let local = $state<LocalGame | null>(loadLocal(code));
   let error = $state('');
+  /** An informational message (e.g. the host changed the board size). */
+  let notice = $state('');
   let busy = $state(false);
   let joinName = $state(localStorage.getItem('stn:name') ?? '');
 
@@ -88,6 +92,8 @@
 
   const token = $derived(local?.token);
   const myShips = $derived<Ships>(local?.ships ?? {});
+  const size = $derived(gs?.size ?? DEFAULT_SIZE);
+  const cellLabel = (c: number) => label(c, size);
 
   // ------------------------------------------------------------ connection
 
@@ -131,7 +137,7 @@
 
   /** My committed board no longer matches what's stored here (lost or replaced). */
   const boardMismatch = $derived(
-    !!me?.commitment && (!local?.salt || commitmentOf(local.ships, local.salt) !== me.commitment),
+    !!me?.commitment && (!local?.salt || commitmentOf(local.ships, local.salt, local.size ?? DEFAULT_SIZE) !== me.commitment),
   );
 
   const shotTurn = $derived.by(() => {
@@ -157,7 +163,7 @@
   const verifications = $derived.by(() => {
     const m = new Map<number, ReturnType<typeof verifyReveal>>();
     if (gs?.phase !== 'finished') return m;
-    for (const p of gs.players) m.set(p.id, verifyReveal(p.id, p.commitment, p.reveal, gs.turns));
+    for (const p of gs.players) m.set(p.id, verifyReveal(p.id, p.commitment, p.reveal, gs.turns, gs.size));
     return m;
   });
 
@@ -165,7 +171,7 @@
     if (!placing) return null;
     const from = dragStart ?? anchor;
     if (from === null || hover === null || hover === from) return null;
-    const cells = shipFrom(from, hover, SHIP_LEN[selected]);
+    const cells = shipFrom(from, hover, SHIP_LEN[selected], size);
     if (!cells) return null;
     const others = SHIP_TYPES.filter((t) => t !== selected).flatMap((t) => myShips[t] ?? []);
     return { cells, ok: !cells.some((c) => others.includes(c)) };
@@ -187,7 +193,7 @@
 
   const notePreview = $derived.by(() => {
     if (notesFor === null || noteTool !== 'line' || noteStart === null || hover === null) return null;
-    const b = snapLine(noteStart, hover);
+    const b = snapLine(noteStart, hover, size);
     return b === noteStart ? null : { a: noteStart, b, color: noteColor(notesFor) };
   });
 
@@ -195,7 +201,7 @@
 
   const cells = $derived.by<CellView[]>(() => {
     const out: CellView[] = [];
-    for (let c = 0; c < SIZE * SIZE; c++) {
+    for (let c = 0; c < size * size; c++) {
       const ship = showMine || placing ? shipAt(myShips, c) : null;
       const shot = shotTurn.get(c);
       out.push({
@@ -254,6 +260,33 @@
     ) {
       clearLocal(code);
       local = null;
+    }
+  });
+
+  // The host changed the board size: keep my ships where they still fit (same row and
+  // column) and drop the rest. The server has un-readied everyone, so confirm again.
+  $effect(() => {
+    if (!gs || !local || gs.phase !== 'lobby') return;
+    const from = local.size ?? DEFAULT_SIZE;
+    if (from === gs.size) return;
+    const placed = SHIP_TYPES.some((t) => local!.ships[t]?.length);
+    const { ships, dropped } = resizeShips(local.ships, from, gs.size);
+    local.ships = ships;
+    local.size = gs.size;
+    local.salt = null;
+    persist();
+    anchor = null;
+    dragStart = null;
+    const next = SHIP_TYPES.find((t) => !ships[t]?.length);
+    if (next) selected = next;
+    if (placed) {
+      const lost = dropped.map((t) => SHIP_NAME[t].toLowerCase());
+      notice =
+        `The board is now ${gs.size}×${gs.size}. ` +
+        (lost.length
+          ? `Your ${lost.join(', ')} ${lost.length === 1 ? 'no longer fits' : 'no longer fit'} and must be placed again; the rest stayed put. `
+          : 'Your ships stayed where they were. ') +
+        'Confirm your placement again.';
     }
   });
 
@@ -320,7 +353,7 @@
   /** Sends a join whose token is already saved, so it can be retried safely. */
   async function sendJoin(p: { name: string; token: string }) {
     const r = await api.join(code, p.name, p.token);
-    local = { code, playerId: r.playerId, token: r.token, ships: {}, salt: null };
+    local = { code, playerId: r.playerId, token: r.token, ships: {}, size: gs?.size ?? DEFAULT_SIZE, salt: null };
     persist();
     clearPending(code);
   }
@@ -360,7 +393,7 @@
   }
 
   function placeShip(from: number, toward: number) {
-    const cells = shipFrom(from, toward, SHIP_LEN[selected]);
+    const cells = shipFrom(from, toward, SHIP_LEN[selected], size);
     if (!cells) {
       error = `The ${SHIP_NAME[selected].toLowerCase()} must run along a row, column or diagonal and stay on the grid`;
       return;
@@ -411,14 +444,14 @@
       const start = noteStart;
       noteStart = null;
       if (noteTool === 'line' && start !== null && start !== c) {
-        const end = snapLine(start, c);
+        const end = snapLine(start, c, size);
         if (end !== start) editNotes((n) => addLine(n, start, end));
         downCell = null;
         return;
       }
       if (noteTool !== 'line' && downCell === c) {
         downCell = null;
-        editNotes((n) => (noteTool === 'erase' ? eraseAt(n, c) : toggleMark(n, c, noteTool as 'x' | '?')));
+        editNotes((n) => (noteTool === 'erase' ? eraseAt(n, c, size) : toggleMark(n, c, noteTool as 'x' | '?')));
         return;
       }
     }
@@ -456,7 +489,7 @@
   }
 
   function confirmPlacement() {
-    const err = validateFleet(myShips);
+    const err = validateFleet(myShips, size);
     if (err) {
       error = err;
       return;
@@ -464,9 +497,23 @@
     run(async () => {
       const salt = randomSalt();
       local!.salt = salt;
+      const z = size;
+      local!.size = z;
       persist(); // save the secret before telling the server about it
-      await api.ready(code, local!.token, commitmentOf(myShips, salt));
+      await api.ready(code, local!.token, commitmentOf(myShips, salt, z), z);
     });
+  }
+
+  function changeSettings(v: Required<Settings>) {
+    if (!gs || !local) return;
+    if (v.size !== gs.size) {
+      const ready = gs.players.some((p) => p.ready);
+      const msg =
+        `Change the board to ${v.size}×${v.size}?` +
+        (ready ? ' Everyone will have to confirm their placement again; ships that no longer fit must be re-placed.' : '');
+      if (!confirm(msg)) return;
+    }
+    run(() => api.settings(code, local!.token, v));
   }
 
   function editPlacement() {
@@ -559,11 +606,30 @@
     <p class="error" role="alert" onclick={() => (error = '')}>{error}</p>
   {/if}
 
+  {#if notice}
+    <div class="warn notice">
+      <span>{notice}</span>
+      <button class="link" onclick={() => (notice = '')}>dismiss</button>
+    </div>
+  {/if}
+
   {#if boardMismatch}
     <div class="warn">
       This browser doesn't have the ship placement you committed to, so it can't report your hits. Restore
       it from your backup file:
       <label class="filebtn">Restore backup<input type="file" accept=".json" onchange={onImport} /></label>
+    </div>
+  {/if}
+
+  {#if gs.phase === 'lobby'}
+    <div class="panel tools">
+      <SettingsPicker
+        size={gs.size}
+        turnOrder={gs.turnOrder}
+        readonly={!isHost}
+        disabled={busy}
+        onchange={changeSettings}
+      />
     </div>
   {/if}
 
@@ -601,9 +667,9 @@
         {/each}
       </div>
       <div class="buttons">
-        <button onclick={() => setShips(randomFleet())}>Random</button>
+        <button onclick={() => setShips(randomFleet(size))}>Random</button>
         <button onclick={() => setShips({})}>Clear</button>
-        <button class="primary" onclick={confirmPlacement} disabled={busy || validateFleet(myShips) !== null}>
+        <button class="primary" onclick={confirmPlacement} disabled={busy || validateFleet(myShips, size) !== null}>
           Confirm placement
         </button>
         <Help label="How to place ships">
@@ -634,7 +700,7 @@
 
   {#if myTurn}
     <div class="panel tools fire">
-      <span>Shots: {pending.length} / {gs.shotsAllowed} {pending.length ? '— ' + pending.map(label).join(', ') : ''}</span>
+      <span>Shots: {pending.length} / {gs.shotsAllowed} {pending.length ? '— ' + pending.map(cellLabel).join(', ') : ''}</span>
       <div class="buttons">
         <button class="primary" disabled={busy || pending.length !== gs.shotsAllowed} onclick={fire}>
           Fire {gs.shotsAllowed} shot{gs.shotsAllowed === 1 ? '' : 's'}
@@ -677,6 +743,7 @@
   {/if}
 
   <Grid
+    {size}
     {cells}
     {placing}
     drawing={notesFor !== null}
@@ -731,6 +798,11 @@
             {/if}
           </div>
         {/if}
+        {#if gs.phase !== 'lobby'}
+          <div class="muted">
+            Board {gs.size}×{gs.size} · {gs.turnOrder === 'snake' ? 'snake-draft' : 'standard'} turn order
+          </div>
+        {/if}
         <div class="share">
           Invite with code <b class="bigcode">{gs.code}</b> or link <a href={shareUrl}>{shareUrl}</a>
           <button class="small" onclick={copyLink}>{copied ? 'copied' : 'copy'}</button>
@@ -751,7 +823,7 @@
               {#each [...gs.turns].reverse() as t (t.n)}
                 <li>
                   <button class="link" onclick={() => toggleHighlight(t.n)}>Turn {t.n}</button>
-                  {nameOf(t.shooter)}: {t.cells.map(label).join(', ')} —
+                  {nameOf(t.shooter)}: {t.cells.map(cellLabel).join(', ')} —
                   {#if !t.done}
                     <i>reporting…</i>
                   {:else}

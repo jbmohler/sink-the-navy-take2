@@ -96,6 +96,33 @@ assert.equal((await call('POST', `/api/games/${code.toLowerCase()}/join`, { name
   assert.equal((await ok('GET', `/api/games/${c2}`)).players.length, 1);
 }
 
+// --- settings: board size and turn order
+{
+  const def = await ok('GET', `/api/games/${code}`);
+  assert.equal(def.size, 14);
+  assert.equal(def.turnOrder, 'standard');
+  assert.equal((await call('POST', '/api/games', { size: 13 })).status, 400);
+  const { code: c3 } = await ok('POST', '/api/games', { size: 16, turnOrder: 'snake' });
+  let st = await ok('GET', `/api/games/${c3}`);
+  assert.equal(st.size, 16);
+  assert.equal(st.turnOrder, 'snake');
+  const host = await ok('POST', `/api/games/${c3}/join`, { name: 'Host' });
+  const guest = await ok('POST', `/api/games/${c3}/join`, { name: 'Guest' });
+  await ok('POST', `/api/games/${c3}/ready`, { token: guest.token, commitment: 'c'.repeat(64), size: 16 });
+  assert.equal((await call('POST', `/api/games/${c3}/settings`, { token: guest.token, size: 12 })).status, 403);
+  assert.equal((await call('POST', `/api/games/${c3}/settings`, { token: host.token, size: 10 })).status, 400);
+  await ok('POST', `/api/games/${c3}/settings`, { token: host.token, turnOrder: 'standard' });
+  st = await ok('GET', `/api/games/${c3}`);
+  assert.equal(st.turnOrder, 'standard');
+  assert.equal(st.players.find((p) => p.name === 'Guest').ready, true, 'order change keeps placements');
+  await ok('POST', `/api/games/${c3}/settings`, { token: host.token, size: 12 });
+  st = await ok('GET', `/api/games/${c3}`);
+  assert.equal(st.size, 12);
+  assert.equal(st.players.find((p) => p.name === 'Guest').ready, false, 'size change un-readies');
+  const stale = await call('POST', `/api/games/${c3}/ready`, { token: guest.token, commitment: 'c'.repeat(64), size: 16 });
+  assert.equal(stale.status, 409, 'placement for the old size is refused');
+}
+
 const stream = await sse(code, players.Alice.token);
 await sleep(200);
 assert.equal(stream.events.at(-1).phase, 'lobby');

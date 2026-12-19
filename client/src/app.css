@@ -115,6 +115,20 @@ label {
   gap: 0.6rem;
   align-items: end;
 }
+.home .newgame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+.home .newgame h2,
+.home .newgame p {
+  margin: 0;
+}
+.home .newgame .create {
+  margin-top: 0.4rem;
+}
 .home form.panel h2 {
   width: 100%;
 }

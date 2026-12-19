@@ -33,9 +33,10 @@
 </script>
 
 <script lang="ts">
-  import { COLS, SIZE, colOf, label, rowOf } from './lib/game.ts';
+  import { COLS, colOf, label, rowOf } from './lib/game.ts';
 
   let {
+    size,
     cells,
     placing = false,
     clickable = false,
@@ -46,6 +47,8 @@
     onup,
     onhover,
   }: {
+    /** Cells per side. */
+    size: number;
     cells: CellView[];
     placing?: boolean;
     clickable?: boolean;
@@ -58,10 +61,12 @@
     onhover?: (c: number | null) => void;
   } = $props();
 
-  const idx = [...Array(SIZE).keys()];
+  const idx = $derived([...Array(size).keys()]);
+  /** Heavy zone lines 4 cells in from each edge. */
+  const zones = $derived(`M4 0V${size}M${size - 4} 0V${size}M0 4H${size}M0 ${size - 4}H${size}`);
   /** Cell center in the SVG's cell coordinates. */
-  const cx = (c: number) => colOf(c) + 0.5;
-  const cy = (c: number) => rowOf(c) + 0.5;
+  const cx = (c: number) => colOf(c, size) + 0.5;
+  const cy = (c: number) => rowOf(c, size) + 0.5;
 
   function cellFrom(e: PointerEvent): number | null {
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-cell]') as HTMLElement | null;
@@ -84,7 +89,7 @@
   }
 </script>
 
-<div class="grid-wrap">
+<div class="grid-wrap" style:--n={size}>
   <div class="labels cols top">{#each idx as c}<span>{COLS[c]}</span>{/each}</div>
   <div class="labels rows left">{#each idx as r}<span>{r + 1}</span>{/each}</div>
   <div
@@ -103,7 +108,7 @@
       <div
         class="cell"
         data-cell={c}
-        title={label(c)}
+        title={label(c, size)}
         class:hl={v.highlight}
         class:recent={v.recent && !v.highlight}
         class:hit-mine={v.hitMine}
@@ -122,11 +127,11 @@
         {/if}
       </div>
     {/each}
-    <svg class="zones" viewBox="0 0 14 14" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M4 0V14M10 0V14M0 4H14M0 10H14" />
+    <svg class="zones" viewBox="0 0 {size} {size}" preserveAspectRatio="none" aria-hidden="true">
+      <path d={zones} />
     </svg>
     {#if notes.length || notePreview}
-      <svg class="notes" viewBox="0 0 14 14" aria-hidden="true">
+      <svg class="notes" viewBox="0 0 {size} {size}" aria-hidden="true">
         {#each notes as layer (layer.id)}
           <g class:faint={layer.faint} style:--c={layer.color}>
             {#each layer.lines as [a, b]}
@@ -159,10 +164,10 @@
 
 <style>
   .grid-wrap {
-    --cell: min(2.4rem, calc((100vw - 2.5rem) / 16));
+    --cell: min(2.4rem, calc((100vw - 2rem) / (var(--n) + 2)));
     display: grid;
-    grid-template-columns: var(--cell) calc(var(--cell) * 14) var(--cell);
-    grid-template-rows: var(--cell) calc(var(--cell) * 14) var(--cell);
+    grid-template-columns: var(--cell) calc(var(--cell) * var(--n)) var(--cell);
+    grid-template-rows: var(--cell) calc(var(--cell) * var(--n)) var(--cell);
     width: max-content;
     margin: 0 auto;
     font-family: 'Liberation Serif', 'Times New Roman', Times, serif;
@@ -179,11 +184,11 @@
     justify-content: center;
   }
   .cols {
-    grid-template-columns: repeat(14, var(--cell));
+    grid-template-columns: repeat(var(--n), var(--cell));
     grid-column: 2;
   }
   .rows {
-    grid-template-rows: repeat(14, var(--cell));
+    grid-template-rows: repeat(var(--n), var(--cell));
     grid-row: 2;
   }
   .top { grid-row: 1; }
@@ -196,8 +201,8 @@
     grid-row: 2;
     position: relative;
     display: grid;
-    grid-template-columns: repeat(14, var(--cell));
-    grid-template-rows: repeat(14, var(--cell));
+    grid-template-columns: repeat(var(--n), var(--cell));
+    grid-template-rows: repeat(var(--n), var(--cell));
     border-top: 1px solid #000;
     border-left: 1px solid #000;
     background: #fff;

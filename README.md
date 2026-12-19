@@ -1,7 +1,8 @@
 # Sink the Navy
 
-An electronic version of the paper game *Sink the Navy*: a battleship game for 2–8 players
-on one shared 14×14 grid, played from the browser.
+An electronic version of the paper game *Sink the Navy*: a battleship game for 2–12 players
+on one shared grid, played from the browser. The host picks the board size (12×12, 14×14 or 16×16)
+and the turn order (standard, or snake draft where the order reverses at each end).
 
 ```
 docker build -t sink-the-navy .
